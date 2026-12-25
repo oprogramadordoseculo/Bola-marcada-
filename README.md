@@ -35,6 +35,17 @@ o admin mexer nos campos `premium` e `premiumAte`.
 ### Liberar Premium manualmente pelo Console (alternativa)
 `usuarios/{uid}` → `premium: true` e `premiumAte: (timestamp da data de vencimento)`.
 
+## Atualização no PC (plano B da Caixa)
+Desde 29/11/2026 a Caixa bloqueia os servidores do GitHub. Além das fontes alternativas,
+o PC do dono roda `scripts/atualizar_pc.sh` todo dia às 21h45 e 23h30 (systemd --user):
+```
+~/.local/bin/bolamarcada-atualizar                      # copia do script
+~/.config/systemd/user/bolamarcada-resultados.timer     # horarios
+systemctl --user list-timers bolamarcada-resultados.timer   # proxima execucao
+journalctl --user -u bolamarcada-resultados -n 30           # ver o que aconteceu
+systemctl --user start bolamarcada-resultados               # rodar agora
+```
+
 ## Atualizar resultados na mão
 ```
 python3 scripts/atualizar_resultados.py
