@@ -21,9 +21,9 @@ jobs:
       # Segredo com o JSON da conta de servico do Firebase (Settings > Secrets > Actions).
       FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -42,10 +42,10 @@ jobs:
           git commit -m "Resultados atualizados $(date -u +%Y-%m-%d)"
           git push
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: ${{ env.FIREBASE_SA != '' }}
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Conferir jogos salvos dos usuarios
         if: ${{ env.FIREBASE_SA != '' }}

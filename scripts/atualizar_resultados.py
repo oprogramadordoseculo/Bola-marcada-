@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Atualiza data/*.json com os resultados oficiais da Caixa.
+"""Atualiza data/*.json com os resultados oficiais das loterias.
+
+Fontes, em ordem: API da Caixa e, se ela recusar (desde 29/11/2026 a Caixa bloqueia os
+servidores do GitHub com erro 403), duas APIs publicas que espelham os resultados da Caixa.
+Os numeros das tres fontes foram conferidos e sao identicos.
 
 Formato dos arquivos (compatível com o app):
   { "numero_do_concurso": ["01", "02", ...], ... }
@@ -12,32 +16,79 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 
-API = "https://servicebus2.caixa.gov.br/portaldeloterias/api/{jogo}{sufixo}"
+# (nome, url do ultimo concurso, url de um concurso especifico)
+FONTES = [
+    ("Caixa", "https://servicebus2.caixa.gov.br/portaldeloterias/api/{jogo}",
+     "https://servicebus2.caixa.gov.br/portaldeloterias/api/{jogo}/{n}"),
+    ("guidi.dev.br", "https://api.guidi.dev.br/loteria/{jogo}/ultimo",
+     "https://api.guidi.dev.br/loteria/{jogo}/{n}"),
+    ("loteriascaixa-api", "https://loteriascaixa-api.herokuapp.com/api/{jogo}/latest",
+     "https://loteriascaixa-api.herokuapp.com/api/{jogo}/{n}"),
+]
 JOGOS = {"lotofacil": 15, "megasena": 6, "duplasena": 12}
+MAIOR = {"lotofacil": 25, "megasena": 60, "duplasena": 50}
+_fora = set()  # fontes que falharam nesta execucao (nao tenta de novo)
 PASTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 HEADERS = {"User-Agent": "Mozilla/5.0 (atualizador-resultados)", "Accept": "application/json"}
 
 
-def buscar(jogo, numero=None, tentativas=4):
-    url = API.format(jogo=jogo, sufixo=f"/{numero}" if numero else "")
+def _baixar(url, tentativas=3):
     for i in range(tentativas):
         try:
             req = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with urllib.request.urlopen(req, timeout=25) as r:
                 return json.load(r)
-        except Exception as e:  # noqa: BLE001
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403) or i == tentativas - 1:  # bloqueio: nao adianta insistir
+                raise
+        except Exception:  # noqa: BLE001
             if i == tentativas - 1:
-                raise RuntimeError(f"{url}: {e}") from e
-            time.sleep(2 * (i + 1))
+                raise
+        time.sleep(2 * (i + 1))
 
 
 def dezenas(jogo, d):
-    ns = list(d.get("listaDezenas") or d.get("dezenasSorteadasOrdemSorteio") or [])
-    if jogo == "duplasena":
-        ns += list(d.get("listaDezenasSegundoSorteio") or [])
+    """Aceita o formato da Caixa/guidi (listaDezenas...) e o da loteriascaixa-api (dezenas)."""
+    if d.get("listaDezenas"):
+        ns = list(d["listaDezenas"])
+        if jogo == "duplasena":
+            ns += list(d.get("listaDezenasSegundoSorteio") or [])
+    else:
+        ns = list(d.get("dezenas") or d.get("dezenasSorteadasOrdemSorteio") or [])
     return [str(n).zfill(2) for n in ns]
+
+
+def valido(jogo, ds):
+    if len(ds) != JOGOS[jogo] or not all(1 <= int(x) <= MAIOR[jogo] for x in ds):
+        return False
+    partes = [ds[:6], ds[6:]] if jogo == "duplasena" else [ds]
+    return all(len(set(p)) == len(p) for p in partes)
+
+
+def buscar(jogo, numero=None):
+    """Tenta cada fonte em ordem; devolve (numero, dezenas, nome_da_fonte)."""
+    erros = []
+    for nome, url_ult, url_n in FONTES:
+        if nome in _fora:
+            continue
+        url = url_n.format(jogo=jogo, n=numero) if numero else url_ult.format(jogo=jogo)
+        try:
+            d = _baixar(url)
+            num = int(d.get("numero") or d.get("concurso"))
+            ds = dezenas(jogo, d)
+            if numero and num != int(numero):
+                raise ValueError(f"pediu {numero}, veio {num}")
+            if not valido(jogo, ds):
+                raise ValueError(f"dezenas invalidas: {ds}")
+            return num, ds, nome
+        except Exception as e:  # noqa: BLE001
+            _fora.add(nome)
+            erros.append(f"{nome}: {e}")
+            print(f"  aviso: fonte {nome} falhou ({e}); tentando a proxima", file=sys.stderr)
+    raise RuntimeError("todas as fontes falharam — " + " | ".join(erros))
 
 
 def atualizar(jogo, qtd):
@@ -47,24 +98,29 @@ def atualizar(jogo, qtd):
         with open(caminho, encoding="utf-8") as f:
             dados = json.load(f)
     ultimo_local = max(map(int, dados), default=0)
-    atual = buscar(jogo)
-    ultimo = int(atual["numero"])
+    ultimo, ds_ult, fonte = buscar(jogo)
+    fontes = {fonte}
     novos = 0
-    for n in range(ultimo_local + 1, ultimo + 1):
-        d = atual if n == ultimo else buscar(jogo, n)
-        ds = dezenas(jogo, d)
-        if len(ds) != qtd:
-            print(f"  ! {jogo} {n}: {len(ds)} dezenas, ignorado", file=sys.stderr)
-            continue
-        dados[str(n)] = ds
-        novos += 1
-        if n != ultimo:
-            time.sleep(0.25)
+    try:
+        for n in range(ultimo_local + 1, ultimo + 1):
+            if n == ultimo:
+                ds = ds_ult
+            else:
+                _, ds, f = buscar(jogo, n)
+                fontes.add(f)
+                time.sleep(0.25)
+            dados[str(n)] = ds
+            novos += 1
+    finally:  # salva o que conseguiu, mesmo se cair no meio
+        _salvar(caminho, dados)
+    print(f"{jogo}: {novos} novo(s), último concurso {ultimo}, total {len(dados)} (fonte: {', '.join(sorted(fontes))})")
+    return novos
+
+
+def _salvar(caminho, dados):
     ordenado = {k: dados[k] for k in sorted(dados, key=int)}
     with open(caminho, "w", encoding="utf-8") as f:
         json.dump(ordenado, f, separators=(",", ":"))
-    print(f"{jogo}: {novos} novo(s), último concurso {ultimo}, total {len(ordenado)}")
-    return novos
 
 
 def main():
