@@ -174,6 +174,45 @@ function gerar8Dupla(d1,d2){
   while(esc.length<12)esc.push(cands[esc.length%cands.length]||cands[0]);
   return{combos:esc.slice(0,12),q,fr};
 }
+// Dupla Sena por orcamento com 8 ou 10 dezenas por jogo. Mesmo estilo dos filtros de 6 e de 8
+// (pares, soma, maximo por quadrante, sobreposicao entre jogos), ajustados ao tamanho do jogo.
+// Os limites de 8 sao os mesmos de gerar8Dupla; os de 10 seguem a mesma proporcao.
+const FILT_DUPLA_N={
+  8:{pmin:3,pmax:5,smin:180,smax:320,qmax:4,ov:7},
+  10:{pmin:4,pmax:6,smin:205,smax:305,qmax:5,ov:9},
+};
+function gerarDuplaN(dl,qtd,n){
+  const F=FILT_DUPLA_N[n];if(!F)throw new Error("Quantidade de dezenas invalida para a Dupla Sena.");
+  const{q,fr}=quentes(dl,50,15);
+  const uni=rng(1,51),pesos=uni.map(x=>q.has(x)?2.5:fr.has(x)?0.6:1.3);
+  const cands=[],vis=new Set();let t=0;
+  while(cands.length<qtd*8&&t<80000){
+    t++;
+    const c=pesado(uni,pesos,n).sort((a,b)=>a-b);
+    const tk=c.join(",");if(vis.has(tk))continue;vis.add(tk);
+    const p=pares(c),s=soma(c);
+    if(p<F.pmin||p>F.pmax||s<F.smin||s>F.smax)continue;
+    if(QD.some(qd=>c.filter(x=>qd.has(x)).length>F.qmax))continue;
+    cands.push(c);
+  }
+  cands.sort((a,b)=>Math.max(0,2-a.filter(x=>q.has(x)).length)-Math.max(0,2-b.filter(x=>q.has(x)).length));
+  const esc=[],usados=new Set();
+  for(const c of cands){
+    if(esc.length>=qtd)break;
+    if(!esc.some(e=>e.filter(x=>c.includes(x)).length>=F.ov)){esc.push(c);usados.add(c.join(","));}
+  }
+  // Se a regra de diversidade nao encheu a lista, completa com os melhores candidatos ainda nao usados.
+  for(const c of cands){
+    if(esc.length>=qtd)break;
+    const tk=c.join(",");if(!usados.has(tk)){esc.push(c);usados.add(tk);}
+  }
+  // Ultimo recurso (nao deve acontecer): jogos aleatorios sem repeticao.
+  while(esc.length<qtd){
+    const c=shuf(rng(1,51)).slice(0,n).sort((a,b)=>a-b),tk=c.join(",");
+    if(!usados.has(tk)){esc.push(c);usados.add(tk);}
+  }
+  return esc;
+}
 function sepDupla(raw){
   const d1=[],d2=[];
   for(const r of raw)if(r.length>=12){d1.push(r.slice(0,6).map(Number).sort((a,b)=>a-b));d2.push(r.slice(6,12).map(Number).sort((a,b)=>a-b));}
@@ -267,4 +306,4 @@ function gerarPorPadroes(an,pads,porPadrao=1){
   return out;
 }
 
-export {gerarPorPadroes,pesado,filtLF,pontLF,rng,soma,cnt,pares,comb,quentes,perfLF,anLFH,gerarLF,padLF,todPad,padPts,gerarMega,gerarDupla,gerar8Dupla,sepDupla,gerar16,fechamentoLF};
+export {gerarPorPadroes,pesado,filtLF,pontLF,rng,soma,cnt,pares,comb,quentes,perfLF,anLFH,gerarLF,padLF,todPad,padPts,gerarMega,gerarDupla,gerar8Dupla,gerarDuplaN,sepDupla,gerar16,fechamentoLF};

@@ -9,6 +9,9 @@ const FECHAMENTOS = JSON.parse(fs.readFileSync(new URL("./fechamentos.json", imp
 export const LIM_GRATIS = 3;
 export const FECH_OK = ["17-14", "18-13", "18-14", "19-12", "19-13", "20-12", "20-13"];
 const PLF = 3.5, MAX_JOGOS = 500;
+// Dupla Sena: preco oficial da Caixa (Portal Loterias) por quantidade de dezenas do jogo.
+// 6 = R$ 3,00 · 8 = R$ 84,00 (28 apostas simples) · 10 = R$ 630,00 (210 apostas simples).
+export const PRECO_DUPLA = { 6: 3.0, 8: 84.0, 10: 630.0 };
 
 export function hojeSP(d = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(d);
@@ -105,10 +108,16 @@ export async function executar(acao, p, dados, perfil, consumir) {
     }
     case "duplaOrc": {
       const q = inteiro(p.qtd, 1, MAX_JOGOS);
+      // Dezenas por jogo: 6 (padrao, compativel com versoes antigas do app), 8 ou 10.
+      const nums = p.nums === undefined ? 6 : Math.floor(Number(p.nums));
+      if (!PRECO_DUPLA[nums]) throw erro(400, "Escolha 6, 8 ou 10 dezenas.");
       // Cada aposta concorre nos dois sorteios: usa o historico dos dois juntos.
       const todos = []; for (let i = 0; i < dupla.d1.length; i++) { todos.push(dupla.d1[i]); if (dupla.d2[i]) todos.push(dupla.d2[i]); }
-      combos = G.gerarDupla(todos, dupla.d1[0] || [], q);
-      lot = "dupla"; concurso = dupla.ultimo + 1; tipo = `Dupla ${q} jogos`; titulo = `Por Orcamento — ${q} jogo(s)`;
+      combos = nums === 6 ? G.gerarDupla(todos, dupla.d1[0] || [], q) : G.gerarDuplaN(todos, q, nums);
+      const total = (Math.round(PRECO_DUPLA[nums] * 100) * q / 100).toFixed(2).replace(".", ",");
+      lot = "dupla"; concurso = dupla.ultimo + 1;
+      tipo = nums === 6 ? `Dupla ${q} jogos` : `Dupla ${q} jogos de ${nums}d`;
+      titulo = `Por Orcamento — ${q} jogo(s) de ${nums} dezenas — total R$ ${total}`;
       break;
     }
     case "dupla8": {

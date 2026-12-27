@@ -3,7 +3,8 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { criarHandler, prepararDados, executar, LIM_GRATIS, FECH_OK } from "./app.js";
+import { criarHandler, prepararDados, executar, LIM_GRATIS, FECH_OK, PRECO_DUPLA } from "./app.js";
+import { comb } from "./gerador.js";
 import { conferir, acertos } from "./conferir.js";
 
 const DATA = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "data");
@@ -63,6 +64,32 @@ await t("mega e dupla (so login)", async () => {
   const m = await gerar("gratis", { acao: "megaOrc", qtd: 5 }); assert.equal(m.st, 200); assert.equal(m.j.lot, "mega"); assert.ok(m.j.combos.every((c) => c.length === 6 && c.every((x) => x >= 1 && x <= 60)));
   const d = await gerar("gratis", { acao: "duplaOrc", qtd: 4 }); assert.equal(d.j.combos.length, 4); assert.equal(d.j.concurso, dados.dupla.ultimo + 1);
   const e = await gerar("gratis", { acao: "dupla8" }); assert.equal(e.j.combos.length, 12); assert.ok(e.j.combos.every((c) => c.length === 8));
+});
+await t("dupla por orcamento: tabela de precos da Caixa", async () => {
+  assert.deepEqual(PRECO_DUPLA, { 6: 3, 8: 84, 10: 630 });
+  for (const n of [6, 8, 10]) assert.equal(PRECO_DUPLA[n], comb(n, 6) * 3, `C(${n},6) x R$ 3,00`);
+});
+await t("dupla por orcamento: 6, 8 e 10 dezenas", async () => {
+  const valido = (c, n) => c.length === n && new Set(c).size === n && c.every((x, i) => Number.isInteger(x) && x >= 1 && x <= 50 && (i === 0 || x > c[i - 1]));
+  const sem = await gerar("gratis", { acao: "duplaOrc", qtd: 3 });                 // app antigo (sem nums) = 6 dezenas
+  assert.equal(sem.st, 200); assert.ok(sem.j.combos.every((c) => valido(c, 6)));
+  for (const [n, q, total] of [[6, 11, "33,00"], [8, 3, "252,00"], [10, 2, "1260,00"], [8, 1, "84,00"], [10, 1, "630,00"]]) {
+    const r = await gerar("gratis", { acao: "duplaOrc", nums: n, qtd: q });
+    assert.equal(r.st, 200, `nums ${n}`); assert.equal(r.j.combos.length, q);
+    assert.ok(r.j.combos.every((c) => valido(c, n)), `jogos de ${n}`);
+    assert.equal(new Set(r.j.combos.map((c) => c.join(","))).size, q, "sem jogos repetidos");
+    assert.equal(r.j.lot, "dupla"); assert.ok(r.j.titulo.includes(`${n} dezenas`) && r.j.titulo.includes(`total R$ ${total}`), r.j.titulo);
+  }
+  for (const n of [5, 7, 9, 11, "x", null]) assert.equal((await gerar("gratis", { acao: "duplaOrc", nums: n, qtd: 2 })).st, 400, `nums ${n}`);
+  assert.equal((await gerar("gratis", { acao: "duplaOrc", nums: 8, qtd: 501 })).st, 400);
+  assert.equal((await gerar("gratis", { acao: "duplaOrc", nums: 8, qtd: 0 })).st, 400);
+});
+await t("dupla por orcamento: 500 jogos de 8 e de 10 dezenas, todos diferentes", async () => {
+  for (const n of [8, 10]) {
+    const t0 = Date.now(); const r = await executar("duplaOrc", { nums: n, qtd: 500 }, dados, perfis.gratis, null);
+    assert.equal(r.combos.length, 500); assert.equal(new Set(r.combos.map((c) => c.join(","))).size, 500, `repetidos em ${n}`);
+    assert.ok(r.combos.every((c) => c.length === n)); console.log(`   ${n} dezenas x 500 jogos em ${Date.now() - t0} ms`);
+  }
 });
 await t("acao desconhecida -> 400", async () => { assert.equal((await gerar("prem", { acao: "hack" })).st, 400); });
 await t("todas as opcoes de fechamento rodam", async () => { for (const op of FECH_OK) { const r = await executar("lfFech", { op }, dados, perfis.prem, null); assert.ok(r.combos.length >= 1, op); } });
