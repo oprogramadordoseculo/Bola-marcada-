@@ -1,0 +1,29 @@
+name: Atualizar servidor no Render
+
+# Quando o codigo do servidor muda, avisa o Render para instalar a versao nova.
+# Precisa do segredo RENDER_DEPLOY_HOOK (Render > servico > Settings > Deploy Hook).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "index.js"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+    steps:
+      - name: Avisar o Render
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::Segredo RENDER_DEPLOY_HOOK nao configurado - faca Manual Deploy no Render."
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$HOOK")
+          echo "Render respondeu: $code"
+          [ "$code" -ge 200 ] && [ "$code" -lt 300 ]

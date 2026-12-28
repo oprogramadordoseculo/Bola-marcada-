@@ -213,6 +213,51 @@ function gerarDuplaN(dl,qtd,n){
   }
   return esc;
 }
+// Mega-Sena por orcamento com 7 ou 8 dezenas por jogo. Mesmos filtros do jogo de 6 (filtMega),
+// com as faixas ajustadas ao tamanho do jogo (soma media de n dezenas de 1 a 60 = n x 30,5).
+const FILT_MEGA_N={
+  7:{pmin:2,pmax:5,smin:175,smax:268,qmax:4,prmin:1,prmax:4,fib:3,gem:2,term:2,ov:6},
+  8:{pmin:2,pmax:6,smin:200,smax:306,qmax:4,prmin:1,prmax:4,fib:3,gem:3,term:3,ov:7},
+};
+function filtMegaN(c,F){
+  const p=pares(c);if(p<F.pmin||p>F.pmax)return false;
+  const sm=soma(c);if(sm<F.smin||sm>F.smax)return false;
+  for(const q of QM)if(c.filter(n=>q.has(n)).length>F.qmax)return false;
+  let sq=1;for(let i=1;i<c.length;i++){if(c[i]===c[i-1]+1){sq++;if(sq>3)return false;}else sq=1;}
+  const pr=cnt(c,PRIMM);if(pr<F.prmin||pr>F.prmax)return false;
+  if(cnt(c,FIBM)>F.fib||cnt(c,GEMM)>F.gem)return false;
+  const term={};c.forEach(n=>{const t=n%10;term[t]=(term[t]||0)+1;});
+  return Math.max(...Object.values(term))<=F.term;
+}
+function gerarMegaN(dl,qtd,n){
+  const F=FILT_MEGA_N[n];if(!F)throw new Error("Quantidade de dezenas invalida para a Mega-Sena.");
+  const{q,fr}=quentes(dl,60,15);
+  const uni=rng(1,61),pesos=uni.map(x=>q.has(x)?2.5:fr.has(x)?0.6:1.3);
+  const cands=[],vis=new Set();let t=0;
+  while(cands.length<qtd*8&&t<80000){
+    t++;
+    const c=pesado(uni,pesos,n).sort((a,b)=>a-b);
+    const tk=c.join(",");if(vis.has(tk))continue;vis.add(tk);
+    if(filtMegaN(c,F))cands.push(c);
+  }
+  // Prefere jogos com metade das dezenas "quentes" (como no jogo de 6)
+  const alvo=Math.round(n/2);
+  cands.sort((a,b)=>Math.abs(a.filter(x=>q.has(x)).length-alvo)-Math.abs(b.filter(x=>q.has(x)).length-alvo));
+  const esc=[],usados=new Set();
+  for(const c of cands){
+    if(esc.length>=qtd)break;
+    if(!esc.some(e=>e.filter(x=>c.includes(x)).length>=F.ov)){esc.push(c);usados.add(c.join(","));}
+  }
+  for(const c of cands){ // completa sem repetir se a regra de diversidade nao encheu
+    if(esc.length>=qtd)break;
+    const tk=c.join(",");if(!usados.has(tk)){esc.push(c);usados.add(tk);}
+  }
+  while(esc.length<qtd){ // ultimo recurso
+    const c=shuf(rng(1,61)).slice(0,n).sort((a,b)=>a-b),tk=c.join(",");
+    if(!usados.has(tk)){esc.push(c);usados.add(tk);}
+  }
+  return esc;
+}
 function sepDupla(raw){
   const d1=[],d2=[];
   for(const r of raw)if(r.length>=12){d1.push(r.slice(0,6).map(Number).sort((a,b)=>a-b));d2.push(r.slice(6,12).map(Number).sort((a,b)=>a-b));}
@@ -306,4 +351,4 @@ function gerarPorPadroes(an,pads,porPadrao=1){
   return out;
 }
 
-export {gerarPorPadroes,pesado,filtLF,pontLF,rng,soma,cnt,pares,comb,quentes,perfLF,anLFH,gerarLF,padLF,todPad,padPts,gerarMega,gerarDupla,gerar8Dupla,gerarDuplaN,sepDupla,gerar16,fechamentoLF};
+export {gerarPorPadroes,pesado,filtLF,pontLF,rng,soma,cnt,pares,comb,quentes,perfLF,anLFH,gerarLF,padLF,todPad,padPts,gerarMega,gerarMegaN,gerarDupla,gerar8Dupla,gerarDuplaN,sepDupla,gerar16,fechamentoLF};

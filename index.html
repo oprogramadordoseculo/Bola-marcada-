@@ -228,7 +228,7 @@ input,textarea{font-family:inherit;outline:none}
         <div class="stit">&#128176; Mega-Sena</div>
         <div id="mega-st" class="aviso ai" style="display:none"></div>
         <button class="btn btn-verde" onclick="baixarMega()">&#11015;  Baixar historico da Mega-Sena</button>
-        <button id="b-mega-o" class="btn btn-ouro btn-sm bloq" onclick="abrirOrc('mega')">&#128176;  Gerar por orcamento</button>
+        <button id="b-mega-o" class="btn btn-ouro btn-sm bloq" onclick="abrirOrc('mega')">&#128176;  Gerar por orcamento (6, 7 ou 8 dezenas)</button>
       </div>
       <div id="mega-res" class="secao" style="display:none">
         <div class="stit">&#127919; Resultado</div>
@@ -448,6 +448,9 @@ const PLF=3.50,PMEGA=6.00,PDUPLA=3.00;
 // Dupla Sena — preco oficial da Caixa (Portal Loterias) pela quantidade de dezenas do jogo:
 // 6 = R$ 3,00 · 8 = R$ 84,00 (28 apostas simples) · 10 = R$ 630,00 (210 apostas simples).
 const TAB_DUPLA={6:3.00,8:84.00,10:630.00},MAX_JOGOS_ORC=500;
+// Mega-Sena: 6 = R$ 6,00 · 7 = R$ 42,00 (7 apostas simples) · 8 = R$ 168,00 (28 apostas simples).
+const TAB_MEGA={6:6.00,7:42.00,8:168.00};
+const TAB_ORC={mega:TAB_MEGA,dupla:TAB_DUPLA};
 const DIAS_PREM=30;
 // Servidor que gera os jogos (Render). Troque se o endereco do Render for diferente.
 const API="https://bola-marcada.onrender.com";
@@ -567,7 +570,7 @@ async function pedirJogos(acao,params={}){
     const r=await gerarServ(acao,params);
     // Dupla Sena por orcamento: se o servidor ainda for a versao antiga, ele devolve jogos de 6 dezenas.
     // Nesse caso nao mostra nada (o valor e a quantidade de dezenas nao bateriam).
-    if(acao==="duplaOrc"&&params.nums&&r.combos.some(c=>c.length!==params.nums))throw new Error("O servidor ainda esta sendo atualizado para jogos de "+params.nums+" dezenas. Tente de novo em alguns minutos.");
+    if((acao==="duplaOrc"||acao==="megaOrc")&&params.nums&&r.combos.some(c=>c.length!==params.nums))throw new Error("O servidor ainda esta sendo atualizado para jogos de "+params.nums+" dezenas. Tente de novo em alguns minutos.");
     ultRes={tipo:r.tipo,combos:r.combos,lot:r.lot,concurso:r.concurso};
     const tit=r.titulo+" · concurso "+r.concurso;
     if(r.lot==="lf")showResLF(r.combos,tit);else if(r.lot==="mega")showResMega(r.combos,tit);else showResDupla(r.combos,tit);
@@ -833,7 +836,7 @@ window.g8Dupla=async()=>{
 
 // ── ORCAMENTO ──
 window.abrirOrc=t=>{
-  orcTipo=t;_nums=t==="dupla"?6:15;
+  orcTipo=t;_nums=t==="lf"?15:6;
   const tits={lf:"Lotofacil — Por Orcamento",mega:"Mega-Sena — Por Orcamento",dupla:"Dupla Sena — Por Orcamento"};
   _id("m-orc-tit").textContent=tits[t]||"Por Orcamento";
   _id("orc-v").value="";_id("orc-prev").textContent="";_id("m-orc-av").style.display="none";
@@ -841,6 +844,8 @@ window.abrirOrc=t=>{
     _id("m-orc-ex").innerHTML=`<div class="ilabel">Dezenas por jogo</div><div style="display:flex;gap:8px;margin-bottom:10px"><button onclick="selN(15,this)" style="flex:1;padding:8px;border-radius:8px;background:var(--verde2);color:#fff;font-weight:700;font-size:12px">15</button><button onclick="selN(16,this)" style="flex:1;padding:8px;border-radius:8px;background:var(--cinza2);color:var(--cinza4);font-weight:700;font-size:12px">16</button></div>`;
   }else if(t==="dupla"){
     _id("m-orc-ex").innerHTML=seletorDezenas([6,8,10]);prevOrc();
+  }else if(t==="mega"){
+    _id("m-orc-ex").innerHTML=seletorDezenas([6,7,8]);prevOrc();
   }else _id("m-orc-ex").innerHTML="";
   _id("m-orc").classList.add("aberto");
 };
@@ -851,21 +856,29 @@ function seletorDezenas(ops){
 }
 function fmtR(v){return "R$\u00a0"+v.toFixed(2).replace(".",",");}
 // Quantos jogos de n dezenas cabem no orcamento v (conta em centavos, sem erro de arredondamento).
-function calcDupla(v,n){
-  const pc=Math.round(TAB_DUPLA[n]*100),vc=Math.round(v*100),cabem=Math.floor(vc/pc),qtd=Math.min(cabem,MAX_JOGOS_ORC);
+function calcDupla(v,n){return calcTab(TAB_DUPLA,v,n);}
+function calcTab(tab,v,n){
+  const pc=Math.round(tab[n]*100),vc=Math.round(v*100),cabem=Math.floor(vc/pc),qtd=Math.min(cabem,MAX_JOGOS_ORC);
   return{preco:pc/100,qtd,total:qtd*pc/100,sobra:(vc-qtd*pc)/100,limitado:cabem>MAX_JOGOS_ORC};
 }
-function avisoMinDupla(v,n){return `Orcamento insuficiente: voce informou ${fmtR(v)}, e 1 jogo de ${n} dezenas custa ${fmtR(TAB_DUPLA[n])}. Valor minimo: ${fmtR(TAB_DUPLA[n])}.`;}
+function avisoMinDupla(v,n){return avisoMin(TAB_DUPLA,v,n);}
+function avisoMin(tab,v,n){return `Orcamento insuficiente: voce informou ${fmtR(v)}, e 1 jogo de ${n} dezenas custa ${fmtR(tab[n])}. Valor minimo: ${fmtR(tab[n])}.`;}
 window.selN=(n,btn)=>{_nums=n;btn.parentNode.querySelectorAll("button").forEach(b=>{b.style.background=b===btn?"var(--verde2)":"var(--cinza2)";b.style.color=b===btn?"#fff":"var(--cinza4)";});prevOrc();};
 _id("orc-v").addEventListener("input",prevOrc);
 function prevOrc(){
   const v=parseFloat(_id("orc-v").value.replace(",","."));
   const p=_id("orc-prev");
-  if(orcTipo==="dupla")_id("m-orc-av").style.display="none";
-  if(isNaN(v)||v<=0){p.textContent=orcTipo==="dupla"?`Cada jogo de ${_nums} dezenas custa ${fmtR(TAB_DUPLA[_nums])}.`:"";return;}
+  const tab=TAB_ORC[orcTipo];
+  if(tab)_id("m-orc-av").style.display="none";
+  if(isNaN(v)||v<=0){p.textContent=tab?`Cada jogo de ${_nums} dezenas custa ${fmtR(tab[_nums])}.`:"";return;}
   let preco,qtd;
   if(orcTipo==="lf"){const m=comb(_nums,15);preco=PLF*m;qtd=Math.floor(v/preco);p.textContent=qtd>0?`Cabem ${qtd} jogo(s) de ${_nums} dezenas a R$ ${preco.toFixed(2)} cada`:`Orcamento insuficiente (jogo custa R$ ${preco.toFixed(2)})`;}
-  else if(orcTipo==="mega"){preco=PMEGA;qtd=Math.floor(v/preco);p.textContent=qtd>0?`Cabem ${qtd} jogo(s) a R$ ${preco.toFixed(2)} cada`:`Orcamento insuficiente`;}
+  else if(orcTipo==="mega"){
+    const c=calcTab(TAB_MEGA,v,_nums);
+    p.textContent=c.qtd>0
+      ?`Cabem ${c.qtd} jogo(s) de ${_nums} dezenas a ${fmtR(c.preco)} cada. Total: ${fmtR(c.total)} · sobra ${fmtR(c.sobra)}.`+(c.limitado?` (maximo de ${MAX_JOGOS_ORC} jogos por vez)`:"")
+      :`Orcamento insuficiente. Valor minimo para 1 jogo de ${_nums} dezenas: ${fmtR(c.preco)}.`;
+  }
   else{
     const c=calcDupla(v,_nums);
     p.textContent=c.qtd>0
@@ -877,7 +890,8 @@ window.confOrc=async()=>{
   const v=parseFloat(_id("orc-v").value.replace(",","."));
   if(isNaN(v)||v<=0){const av=_id("m-orc-av");av.style.display="block";av.textContent="Digite um valor valido.";return;}
   // Dupla Sena: sem dinheiro para 1 jogo, mantem a janela aberta com o aviso e o valor minimo.
-  if(orcTipo==="dupla"&&calcDupla(v,_nums).qtd<=0){const av=_id("m-orc-av");av.style.display="block";av.textContent=avisoMinDupla(v,_nums);return;}
+  const tabC=TAB_ORC[orcTipo];
+  if(tabC&&calcTab(tabC,v,_nums).qtd<=0){const av=_id("m-orc-av");av.style.display="block";av.textContent=avisoMin(tabC,v,_nums);return;}
   fechaM("m-orc");
   if(orcTipo==="lf"){
     if(!anLF){toast("Baixe o historico primeiro.");return;}
@@ -887,8 +901,12 @@ window.confOrc=async()=>{
     await pedirJogos("lfOrc",{nums:_nums,qtd:Math.min(q,500)});
   }else if(orcTipo==="mega"){
     if(!anMega){toast("Baixe o historico da Mega-Sena.");return;}
-    const q=Math.floor(v/PMEGA);if(q<=0){toast("Orcamento insuficiente.");return;}
-    await pedirJogos("megaOrc",{qtd:Math.min(q,500)});
+    const c=calcTab(TAB_MEGA,v,_nums);
+    const r=await pedirJogos("megaOrc",{nums:_nums,qtd:c.qtd});
+    if(r){
+      const n=r.combos.length,total=n*c.preco;
+      _id("mega-rc").insertAdjacentHTML("afterbegin",`<div class="aviso ao" style="margin-bottom:8px">Total gasto: <b>${fmtR(total)}</b> (${n} jogo(s) de ${_nums} dezenas × ${fmtR(c.preco)}) · Orcamento: ${fmtR(v)} · Sobra: ${fmtR(v-total)}</div>`);
+    }
   }else{
     if(!anDupla){toast("Baixe o historico da Dupla Sena.");return;}
     const c=calcDupla(v,_nums);

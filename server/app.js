@@ -12,6 +12,8 @@ const PLF = 3.5, MAX_JOGOS = 500;
 // Dupla Sena: preco oficial da Caixa (Portal Loterias) por quantidade de dezenas do jogo.
 // 6 = R$ 3,00 · 8 = R$ 84,00 (28 apostas simples) · 10 = R$ 630,00 (210 apostas simples).
 export const PRECO_DUPLA = { 6: 3.0, 8: 84.0, 10: 630.0 };
+// Mega-Sena: 6 = R$ 6,00 · 7 = R$ 42,00 (7 apostas simples) · 8 = R$ 168,00 (28 apostas simples).
+export const PRECO_MEGA = { 6: 6.0, 7: 42.0, 8: 168.0 };
 
 export function hojeSP(d = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(d);
@@ -102,8 +104,14 @@ export async function executar(acao, p, dados, perfil, consumir) {
     }
     case "megaOrc": {
       const q = inteiro(p.qtd, 1, MAX_JOGOS);
-      combos = G.gerarMega(mega.dl, mega.dl[0] || [], q);
-      lot = "mega"; concurso = mega.ultimo + 1; tipo = `Mega ${q} jogos`; titulo = `Por Orcamento — ${q} jogo(s)`;
+      // Dezenas por jogo: 6 (padrao, compativel com versoes antigas do app), 7 ou 8.
+      const nums = p.nums === undefined ? 6 : Math.floor(Number(p.nums));
+      if (!PRECO_MEGA[nums]) throw erro(400, "Escolha 6, 7 ou 8 dezenas.");
+      combos = nums === 6 ? G.gerarMega(mega.dl, mega.dl[0] || [], q) : G.gerarMegaN(mega.dl, q, nums);
+      const total = (Math.round(PRECO_MEGA[nums] * 100) * q / 100).toFixed(2).replace(".", ",");
+      lot = "mega"; concurso = mega.ultimo + 1;
+      tipo = nums === 6 ? `Mega ${q} jogos` : `Mega ${q} jogos de ${nums}d`;
+      titulo = `Por Orcamento — ${q} jogo(s) de ${nums} dezenas — total R$ ${total}`;
       break;
     }
     case "duplaOrc": {
