@@ -1014,9 +1014,24 @@ function abrirGrp(dt,tp,g){
     g.map(r=>{
       const pts=r.pontos!=null?`<span class="dest">${r.pontos} pts</span>`+(r.pontos1!=null?` (1º sorteio: ${r.pontos1} · 2º: ${r.pontos2})`:""):(r.concurso?`Aguardando o concurso ${r.concurso}`:"Nao conferido");
       return`<div class="crow"><div class="cnums">${r.numeros}</div><div class="cpts">${pts}</div></div>`;
-    }).join("");
+    }).join("")+
+    `<button class="btn btn-verde btn-sm" style="margin-top:10px" onclick="copiarGrp()">&#128203;  Copiar os ${g.length} jogos</button>`;
   _id("m-grp").classList.add("aberto");
 }
+// Copia os jogos do grupo como texto (um jogo por linha), para colar num documento/PDF.
+window.copiarGrp=async()=>{
+  if(!_grpAtual)return;
+  const g=_grpAtual,nome={lf:"Lotofacil",mega:"Mega-Sena",dupla:"Dupla Sena"}[g[0].lot]||"Jogos";
+  const cab=`${nome} — ${g[0].tipo||""}${g[0].concurso?" — concurso "+g[0].concurso:""} — ${g.length} jogo(s)`;
+  const txt=cab+"\n\n"+g.map((r,i)=>String(i+1).padStart(2,"0")+": "+r.numeros.trim().split(/\s+/).map(n=>String(n).padStart(2,"0")).join(" ")).join("\n")+"\n";
+  try{await navigator.clipboard.writeText(txt);}
+  catch(e){ // navegador sem permissao: usa o metodo antigo
+    const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();
+    let ok=false;try{ok=document.execCommand("copy");}catch(_){}ta.remove();
+    if(!ok){toast("Nao foi possivel copiar neste aparelho.");return;}
+  }
+  toast(`✓ ${g.length} jogo(s) copiados. Cole num documento ou PDF.`);
+};
 window.conferirTodos=async()=>{
   const txt=_id("conf-in").value.trim();
   if(!txt){toast("Digite os numeros sorteados.");return;}

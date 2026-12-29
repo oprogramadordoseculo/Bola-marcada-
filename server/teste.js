@@ -115,6 +115,28 @@ await t("mega por orcamento: 500 jogos de 7 e de 8 dezenas, todos diferentes", a
     assert.ok(r.combos.every((c) => c.length === n)); console.log(`   ${n} dezenas x 500 jogos em ${Date.now() - t0} ms`);
   }
 });
+await t("orcamento espalhado: 2a metade leva em conta a 1a (anteriores)", async () => {
+  const { gerarEspalhado } = await import("./espalhado.js");
+  const G = await import("./gerador.js");
+  const todos = []; for (let i = 0; i < dados.dupla.d1.length; i++) { todos.push(dados.dupla.d1[i]); if (dados.dupla.d2[i]) todos.push(dados.dupla.d2[i]); }
+  const cfg = { total: 50, tamanho: 6, minimo: 3, historico: todos, filtro: G.filtDupla, maxIguais: 5 };
+  const p1 = gerarEspalhado(cfg, 14), p2 = gerarEspalhado(cfg, 14, p1);
+  assert.equal(p1.length, 14); assert.equal(p2.length, 14);
+  const k1 = new Set(p1.map((c) => c.join(",")));
+  assert.ok(p2.every((c) => !k1.has(c.join(","))), "2a metade nao repete jogo da 1a");
+  const uso = new Array(51).fill(0); [...p1, ...p2].forEach((c) => c.forEach((n) => uso[n]++));
+  assert.ok(Math.max(...uso) <= 6, "nenhuma dezena em mais de 6 dos 28 jogos: " + Math.max(...uso));
+  assert.ok([...p1, ...p2].every((c) => G.filtDupla(c)), "todas as regras da Dupla");
+});
+await t("orcamento espalhado: nenhuma dezena domina (9 jogos, todas as loterias)", async () => {
+  for (const [acao, nums, tot] of [["duplaOrc", 6, 50], ["duplaOrc", 8, 50], ["duplaOrc", 10, 50], ["megaOrc", 6, 60], ["megaOrc", 7, 60], ["megaOrc", 8, 60]]) {
+    const r = await executar(acao, { nums, qtd: 9 }, dados, perfis.prem, null);
+    const uso = new Array(tot + 1).fill(0); r.combos.forEach((c) => c.forEach((n) => uso[n]++));
+    assert.ok(Math.max(...uso) <= 4, `${acao} ${nums}: dezena em ${Math.max(...uso)} de 9 jogos`);
+  }
+  const lf = await executar("lfOrc", { nums: 15, qtd: 10 }, dados, perfis.prem, null);
+  assert.equal(lf.combos.length, 10); assert.ok(lf.combos.every((c) => c.length === 15));
+});
 await t("acao desconhecida -> 400", async () => { assert.equal((await gerar("prem", { acao: "hack" })).st, 400); });
 await t("todas as opcoes de fechamento rodam", async () => { for (const op of FECH_OK) { const r = await executar("lfFech", { op }, dados, perfis.prem, null); assert.ok(r.combos.length >= 1, op); } });
 srv.close();

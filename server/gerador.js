@@ -351,4 +351,4 @@ function gerarPorPadroes(an,pads,porPadrao=1){
   return out;
 }
 
-export {gerarPorPadroes,pesado,filtLF,pontLF,rng,soma,cnt,pares,comb,quentes,perfLF,anLFH,gerarLF,padLF,todPad,padPts,gerarMega,gerarMegaN,gerarDupla,gerar8Dupla,gerarDuplaN,sepDupla,gerar16,fechamentoLF};
+export {filtLF16,filtMega,filtMegaN,FILT_MEGA_N,filtDupla,FILT_DUPLA_N,gerarPorPadroes,pesado,filtLF,pontLF,rng,soma,cnt,pares,comb,quentes,perfLF,anLFH,gerarLF,padLF,todPad,padPts,gerarMega,gerarMegaN,gerarDupla,gerar8Dupla,gerarDuplaN,sepDupla,gerar16,fechamentoLF};

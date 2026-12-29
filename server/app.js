@@ -2,6 +2,7 @@
 // para poder testar sem credenciais.
 import fs from "node:fs";
 import * as G from "./gerador.js";
+import { gerarEmDuasMetades } from "./espalhado.js";
 
 // Fechamentos pre-calculados (posicoes 0..n-1), gerados e conferidos por gerar_fechamentos.js.
 const FECHAMENTOS = JSON.parse(fs.readFileSync(new URL("./fechamentos.json", import.meta.url), "utf8"));
@@ -32,6 +33,28 @@ export function prepararDados(lf, mega, dupla) {
     dupla: { d1, d2, ultimo: Number(duplaE[0][0]) },
   };
 }
+
+// Regras de cada loteria para o gerador espalhado do orcamento (mesmas das outras opcoes,
+// proporcionais ao tamanho do jogo).
+function cfgDupla(todos, n) {
+  const F = G.FILT_DUPLA_N[n];
+  const filtroN = (c) => { const p = G.pares(c), s = G.soma(c);
+    if (p < F.pmin || p > F.pmax || s < F.smin || s > F.smax) return false;
+    return !QD_D.some((qd) => c.filter((x) => qd.has(x)).length > F.qmax); };
+  return { total: 50, tamanho: n, minimo: 3, historico: todos,      // historico dos 2 sorteios juntos
+    filtro: n === 6 ? G.filtDupla : filtroN, maxIguais: n === 6 ? 5 : F.ov };
+}
+function cfgMega(dl, n) {
+  return { total: 60, tamanho: n, minimo: 4, historico: dl,
+    filtro: n === 6 ? (c) => G.filtMega(c) : (c) => G.filtMegaN(c, G.FILT_MEGA_N[n]),
+    maxIguais: n === 6 ? 5 : G.FILT_MEGA_N[n].ov };
+}
+function cfgLF(an, n) {
+  return { total: 25, tamanho: n, minimo: 11, historico: an.dl,
+    filtro: n === 16 ? (c) => G.filtLF16(c, an.ultimoSet) : (c) => G.filtLF(c, an.ultimoSet),
+    maxIguais: n === 16 ? 15 : 14, extra: (c, q, fr) => G.pontLF(c, q, fr) };
+}
+const QD_D = [new Set(G.rng(1, 13)), new Set(G.rng(13, 25)), new Set(G.rng(25, 38)), new Set(G.rng(38, 51))];
 
 function erro(status, msg) { const e = new Error(msg); e.status = status; return e; }
 const inteiro = (v, min, max) => { const n = Math.floor(Number(v)); if (!Number.isFinite(n) || n < min || n > max) throw erro(400, "Valor invalido."); return n; };
@@ -98,7 +121,7 @@ export async function executar(acao, p, dados, perfil, consumir) {
     case "lfOrc": {
       precisaPrem();
       const nums = inteiro(p.nums, 15, 16), q = inteiro(p.qtd, 1, MAX_JOGOS);
-      combos = nums === 16 ? G.gerar16(an, q) : G.gerarLF(an, q);
+      combos = gerarEmDuasMetades(cfgLF(an, nums), q);
       tipo = `Orcamento ${q} jogos`; titulo = `Por Orcamento — ${q} jogo(s) de ${nums} dezenas`;
       break;
     }
@@ -107,7 +130,7 @@ export async function executar(acao, p, dados, perfil, consumir) {
       // Dezenas por jogo: 6 (padrao, compativel com versoes antigas do app), 7 ou 8.
       const nums = p.nums === undefined ? 6 : Math.floor(Number(p.nums));
       if (!PRECO_MEGA[nums]) throw erro(400, "Escolha 6, 7 ou 8 dezenas.");
-      combos = nums === 6 ? G.gerarMega(mega.dl, mega.dl[0] || [], q) : G.gerarMegaN(mega.dl, q, nums);
+      combos = gerarEmDuasMetades(cfgMega(mega.dl, nums), q);
       const total = (Math.round(PRECO_MEGA[nums] * 100) * q / 100).toFixed(2).replace(".", ",");
       lot = "mega"; concurso = mega.ultimo + 1;
       tipo = nums === 6 ? `Mega ${q} jogos` : `Mega ${q} jogos de ${nums}d`;
@@ -121,7 +144,7 @@ export async function executar(acao, p, dados, perfil, consumir) {
       if (!PRECO_DUPLA[nums]) throw erro(400, "Escolha 6, 8 ou 10 dezenas.");
       // Cada aposta concorre nos dois sorteios: usa o historico dos dois juntos.
       const todos = []; for (let i = 0; i < dupla.d1.length; i++) { todos.push(dupla.d1[i]); if (dupla.d2[i]) todos.push(dupla.d2[i]); }
-      combos = nums === 6 ? G.gerarDupla(todos, dupla.d1[0] || [], q) : G.gerarDuplaN(todos, q, nums);
+      combos = gerarEmDuasMetades(cfgDupla(todos, nums), q);
       const total = (Math.round(PRECO_DUPLA[nums] * 100) * q / 100).toFixed(2).replace(".", ",");
       lot = "dupla"; concurso = dupla.ultimo + 1;
       tipo = nums === 6 ? `Dupla ${q} jogos` : `Dupla ${q} jogos de ${nums}d`;
