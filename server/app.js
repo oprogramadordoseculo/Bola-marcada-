@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import * as G from "./gerador.js";
 import { gerarEmDuasMetades } from "./espalhado.js";
+import { fechamentoOrcamento, CONFIG as CFG_FECH } from "./fechorc.js";
 
 // Fechamentos pre-calculados (posicoes 0..n-1), gerados e conferidos por gerar_fechamentos.js.
 const FECHAMENTOS = JSON.parse(fs.readFileSync(new URL("./fechamentos.json", import.meta.url), "utf8"));
@@ -150,6 +151,20 @@ export async function executar(acao, p, dados, perfil, consumir) {
       tipo = nums === 6 ? `Dupla ${q} jogos` : `Dupla ${q} jogos de ${nums}d`;
       titulo = `Por Orcamento — ${q} jogo(s) de ${nums} dezenas — total R$ ${total}`;
       break;
+    }
+    case "fechOrc": {
+      // Fechamento por orcamento com 3 grupos de favoritas (Mega: 35, Dupla: 30). Premium, como o
+      // fechamento da Lotofacil. Devolve as 2 opcoes (grupo cheio com cobertura / grupo menor com
+      // garantia completa) para a pessoa escolher no app.
+      precisaPrem();
+      const l = String(p.lot || "");
+      if (!CFG_FECH[l]) throw erro(400, "Loteria invalida.");
+      const q = inteiro(p.qtd, 1, MAX_JOGOS), gar = String(p.garantia || "");
+      const todosD = []; for (let i = 0; i < dupla.d1.length; i++) { todosD.push(dupla.d1[i]); if (dupla.d2[i]) todosD.push(dupla.d2[i]); }
+      const historico = l === "mega" ? mega.dl : todosD;
+      const jaSorteados = new Set(historico.map((s) => [...s].sort((a, b) => a - b).join(",")));
+      const r = fechamentoOrcamento(l, { historico, qtd: q, garantia: gar, jaSorteados, filtro: l === "mega" ? (c) => G.filtMega(c) : G.filtDupla });
+      return { ...r, lot: l, concurso: (l === "mega" ? mega.ultimo : dupla.ultimo) + 1, tipo: "Fechamento por orcamento", titulo: "Fechamento por orcamento", combos: [], restantes };
     }
     case "dupla8": {
       combos = G.gerar8Dupla(dupla.d1, dupla.d2).combos;

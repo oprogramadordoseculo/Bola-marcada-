@@ -137,6 +137,29 @@ await t("orcamento espalhado: nenhuma dezena domina (9 jogos, todas as loterias)
   const lf = await executar("lfOrc", { nums: 15, qtd: 10 }, dados, perfis.prem, null);
   assert.equal(lf.combos.length, 10); assert.ok(lf.combos.every((c) => c.length === 15));
 });
+await t("fechamento por orcamento: 3 grupos, opcoes A e B, garantia conferida por forca bruta", async () => {
+  function* cmb(a, k, s0 = 0, c = []) { if (c.length === k) { yield c.slice(); return; } for (let i = s0; i <= a.length - (k - c.length); i++) { c.push(a[i]); yield* cmb(a, k, i + 1, c); c.pop(); } }
+  for (const [lot, gar, qtd, tam] of [["mega", "5-5", 30, 35], ["dupla", "3-3", 60, 30], ["dupla", "4-5", 45, 30]]) {
+    const r = await executar("fechOrc", { lot, garantia: gar, qtd }, dados, perfis.prem, null);
+    const [t, m] = gar.split("-").map(Number);
+    assert.equal(r.opcaoA.grupos.length, 3); assert.equal(r.opcaoA.jogos.length, qtd);
+    assert.ok(r.opcaoA.grupos.every((g) => g.tamanho === tam), "grupo cheio");
+    const total = lot === "mega" ? 60 : 50, minAltos = Math.ceil(tam * (total - 31) / total);
+    assert.ok(r.opcaoA.grupos.every((g) => g.dezenas.filter((n) => n > 31).length >= minAltos), "anti-datas: dezenas acima de 31");
+    assert.ok(r.opcaoA.grupos.every((g) => g.jogos.every((j) => j.length === 6 && j.every((x) => g.dezenas.includes(x)))), "jogos dentro do grupo");
+    assert.equal(new Set(r.opcaoA.jogos.map((j) => j.join(","))).size, qtd, "sem jogos repetidos");
+    assert.ok(r.opcaoB, "opcao B existe"); assert.ok(r.opcaoB.jogos.length <= qtd, "B cabe no orcamento");
+    assert.ok(r.opcaoB.grupos.every((g) => g.dezenas.filter((n) => n > 31).length >= Math.ceil(g.tamanho * (total - 31) / total)), "anti-datas tambem no grupo menor");
+    for (const g of r.opcaoB.grupos) {
+      assert.ok(g.completo);
+      for (const T of cmb(g.dezenas, m)) assert.ok(g.jogos.some((j) => j.filter((x) => T.includes(x)).length >= t), `${lot} ${gar}: cenario ${T} sem garantia`);
+    }
+    assert.ok(r.opcaoA.chances && r.opcaoA.chances.comuns, "chance real + comparacao");
+  }
+  assert.equal((await gerar("gratis", { acao: "fechOrc", lot: "mega", garantia: "5-5", qtd: 10 })).st, 403, "Premium");
+  assert.equal((await gerar("prem", { acao: "fechOrc", lot: "mega", garantia: "3-3", qtd: 10 })).st, 400, "Mega nao premia terno");
+  assert.equal((await gerar("prem", { acao: "fechOrc", lot: "lf", garantia: "5-5", qtd: 10 })).st, 400);
+});
 await t("acao desconhecida -> 400", async () => { assert.equal((await gerar("prem", { acao: "hack" })).st, 400); });
 await t("todas as opcoes de fechamento rodam", async () => { for (const op of FECH_OK) { const r = await executar("lfFech", { op }, dados, perfis.prem, null); assert.ok(r.combos.length >= 1, op); } });
 srv.close();

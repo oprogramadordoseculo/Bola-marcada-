@@ -335,6 +335,7 @@ input,textarea{font-family:inherit;outline:none}
     <div class="ilabel">Seu orcamento maximo (R$)</div>
     <input type="number" id="orc-v" class="icampo" placeholder="Ex: 35.00" step="0.01" min="0" inputmode="decimal">
     <div id="orc-prev" style="font-size:12px;color:var(--ouro2);margin-bottom:10px"></div>
+    <div id="m-orc-modo"></div>
     <div id="m-orc-ex"></div>
     <div id="m-orc-av" class="aviso ae" style="display:none"></div>
     <div style="display:flex;gap:8px;margin-top:4px">
@@ -399,6 +400,14 @@ input,textarea{font-family:inherit;outline:none}
     <div style="font-size:11px;color:var(--cinza4);margin-bottom:8px">Use numero negativo para mover para a esquerda / para cima. Escala normal = 100.</div>
     <button class="btn btn-cin btn-sm" onclick="impSalvarCal()">&#10003;  Salvar ajuste</button>
     <button class="btn btn-cin btn-sm" onclick="fechaM('m-imp')">&#10005;  Fechar</button>
+  </div>
+</div>
+
+<div id="m-fesc" class="mo">
+  <div class="mbox">
+    <div class="mtit">&#128274; Fechamento com favoritas</div>
+    <div id="fesc-cont"></div>
+    <button class="btn btn-cin btn-sm" onclick="fechaM('m-fesc')">&#10005;  Cancelar</button>
   </div>
 </div>
 
@@ -843,18 +852,96 @@ window.abrirOrc=t=>{
   if(t==="lf"){
     _id("m-orc-ex").innerHTML=`<div class="ilabel">Dezenas por jogo</div><div style="display:flex;gap:8px;margin-bottom:10px"><button onclick="selN(15,this)" style="flex:1;padding:8px;border-radius:8px;background:var(--verde2);color:#fff;font-weight:700;font-size:12px">15</button><button onclick="selN(16,this)" style="flex:1;padding:8px;border-radius:8px;background:var(--cinza2);color:var(--cinza4);font-weight:700;font-size:12px">16</button></div>`;
   }else if(t==="dupla"){
-    _id("m-orc-ex").innerHTML=seletorDezenas([6,8,10]);prevOrc();
+    _id("m-orc-ex").innerHTML=seletorDezenas([6,8,10]);
   }else if(t==="mega"){
-    _id("m-orc-ex").innerHTML=seletorDezenas([6,7,8]);prevOrc();
+    _id("m-orc-ex").innerHTML=seletorDezenas([6,7,8]);
   }else _id("m-orc-ex").innerHTML="";
+  montarModo(t);if(t!=="lf")prevOrc();
   _id("m-orc").classList.add("aberto");
 };
+// ── FECHAMENTO COM FAVORITAS (Mega/Dupla, por orcamento) ──
+let _modoOrc="esp",_fechR=null,_fechV=0;
+const GRUPO_FAV={mega:35,dupla:30};
+const GAR_FAV={
+  mega:{"5-5":"Quina se 5 cairem no grupo","4-4":"Quadra se 4 cairem no grupo","4-5":"Quadra se 5 cairem no grupo"},
+  dupla:{"5-5":"Quina se 5 cairem no grupo","4-4":"Quadra se 4 cairem no grupo","3-3":"Terno se 3 cairem no grupo","4-5":"Quadra se 5 cairem no grupo"},
+};
+const NOME_PREMIO={3:"terno",4:"quadra",5:"quina",6:"sena"};
+const numsOrc=()=>orcTipo!=="lf"&&_modoOrc==="fech"?6:_nums;
+const pct=x=>x>=0.1?(100*x).toFixed(1).replace(".",",")+"%":x>=0.001?(100*x).toFixed(2).replace(".",",")+"%":(100*x).toFixed(3).replace(".",",")+"%";
+function botaoModo(m,txt,ativo){return `<button onclick="selModo('${m}',this)" style="flex:1;padding:8px;border-radius:8px;background:${ativo?"var(--verde2)":"var(--cinza2)"};color:${ativo?"#fff":"var(--cinza4)"};font-weight:700;font-size:12px">${txt}</button>`;}
+function montarModo(t){
+  _modoOrc="esp";
+  const el=_id("m-orc-modo");
+  _id("m-orc-ex").style.display="block";
+  if(!GRUPO_FAV[t]){el.innerHTML="";return;}
+  const ops=Object.entries(GAR_FAV[t]).map(([k,d])=>`<option value="${k}">${d}</option>`).join("");
+  el.innerHTML=`<div class="ilabel">Como montar os jogos</div><div style="display:flex;gap:8px;margin-bottom:10px">${botaoModo("esp","Espalhado",true)}${botaoModo("fech","Fechamento com "+GRUPO_FAV[t]+" favoritas",false)}</div>
+  <div id="m-orc-gar" style="display:none"><div class="ilabel">Garantia desejada</div><select id="orc-gar" class="icampo" onchange="prevOrc()">${ops}</select>
+  <div style="font-size:11px;color:var(--cinza4);margin:-4px 0 10px">Jogos de 6 dezenas. O orcamento e dividido em <b>3 grupos de ${GRUPO_FAV[t]} favoritas</b>, escolhidas pela frequencia e pelo atraso no historico, com pelo menos metade acima de 31 (foge das datas, para nao dividir premio). Depois voce escolhe: manter o grupo cheio ou diminuir o grupo para ter a garantia completa. Funcao Premium.</div></div>`;
+  _id("m-orc-ex").style.display="block";
+}
+window.selModo=(m,btn)=>{
+  _modoOrc=m;
+  btn.parentNode.querySelectorAll("button").forEach(b=>{b.style.background=b===btn?"var(--verde2)":"var(--cinza2)";b.style.color=b===btn?"#fff":"var(--cinza4)";});
+  _id("m-orc-gar").style.display=m==="fech"?"block":"none";
+  _id("m-orc-ex").style.display=m==="fech"?"none":"block";
+  prevOrc();
+};
+async function pedirFech(lot,garantia,qtd,v){
+  if(_gerando){toast("Aguarde, gerando...");return;}
+  _gerando=true;toast("Calculando o fechamento dos 3 grupos...");
+  try{
+    _fechR=await gerarServ("fechOrc",{lot,garantia,qtd});_fechV=v;
+    mostrarEscolhaFech();
+  }catch(e){toast(e.message);if(e.status===403)irT("t-conta");}
+  finally{_gerando=false;}
+}
+function cardFech(op,letra,r){
+  const [t,m]=r.garantia.split("-").map(Number),premio=NOME_PREMIO[t];
+  const tams=[...new Set(op.grupos.map(g=>g.tamanho))].join("/");
+  const completo=op.grupos.every(g=>g.completo);
+  const cen=op.grupos[0].chanceCenario;
+  const ch=op.chances,faixas=Object.keys(ch).filter(k=>/^\d$/.test(k)&&k!=="6");
+  const linhas=faixas.map(f=>`${NOME_PREMIO[f]}: <b>${pct(ch[f])}</b> <span style="color:var(--cinza4)">(jogos comuns: ${pct(ch.comuns[f])})</span>`).join("<br>");
+  const sena=ch[6]>0?`sena: 1 em ${Math.round(1/ch[6]).toLocaleString("pt-BR")}`:"";
+  return `<div class="secao" style="margin-bottom:10px;padding:12px">
+    <div class="stit">${letra==="A"?"&#128202; Opcao A — manter os grupos de "+tams+" dezenas":"&#9989; Opcao B — garantia completa com grupos de "+tams+" dezenas"}</div>
+    <div style="font-size:12px;line-height:1.55">
+      ${op.jogos.length} jogos · ${fmtR(op.custo)} · sobra ${fmtR(_fechV-op.custo)}<br>
+      ${completo?`<b>Garantia completa:</b> se ${m} das sorteadas cairem num grupo, ${premio} garantida.`:`Cobre <b>${pct(op.coberturaMedia)}</b> dos casos em que ${m} das sorteadas caem no grupo (garantia parcial).`}<br>
+      <span style="color:var(--cinza4)">${m} das 6 sorteadas caem num grupo de ${op.grupos[0].tamanho} em ${pct(cen)} dos sorteios.</span><br>
+      <div style="margin-top:6px">Chance real deste conjunto (simulacao de ${ch.sorteios.toLocaleString("pt-BR")} sorteios):<br>${linhas}${sena?"<br>"+sena:""}</div>
+    </div>
+    <button class="btn btn-verde btn-sm" style="margin-top:8px" onclick="usarFech('${letra}')">&#10003;  Usar a opcao ${letra}</button>
+  </div>`;
+}
+function mostrarEscolhaFech(){
+  const r=_fechR,[t]=r.garantia.split("-").map(Number);
+  const minimo=r.minimoTeorico*3;
+  _id("fesc-cont").innerHTML=`<div class="aviso ai" style="font-size:12px">${r.descricao}. Para a garantia completa com 3 grupos de ${r.grupoCheio} dezenas seriam necessarios no minimo <b>${minimo.toLocaleString("pt-BR")} jogos</b> (${fmtR(minimo*r.preco)}). Seu orcamento: ${r.qtdPedida} jogo(s).</div>`+
+    cardFech(r.opcaoA,"A",r)+
+    (r.opcaoB?cardFech(r.opcaoB,"B",r):`<div class="aviso ae" style="font-size:12px">Opcao B: o orcamento nao chega para a garantia completa nem com grupos pequenos.</div>`)+
+    `<div class="aviso ao" style="font-size:11px">Como ler: todas as dezenas tem a mesma chance. O fechamento <b>nao aumenta a chance total</b> (compare com "jogos comuns"): ele concentra os acertos no cenario garantido. O ganho real e <b>nao dividir o premio</b>: grupos com metade ou mais acima de 31, sem sequencias e sem combinacoes ja sorteadas.</div>`;
+  _id("m-fesc").classList.add("aberto");
+}
+window.usarFech=letra=>{
+  const r=_fechR,op=letra==="A"?r.opcaoA:r.opcaoB;if(!op)return;
+  fechaM("m-fesc");
+  const tams=[...new Set(op.grupos.map(g=>g.tamanho))].join("/");
+  ultRes={tipo:`Fechamento ${r.descricao} (grupos de ${tams})`,combos:op.jogos,lot:r.lot,concurso:r.concurso};
+  const tit=`Fechamento — ${r.descricao} — ${op.jogos.length} jogos (${fmtR(op.custo)}) · concurso ${r.concurso}`;
+  if(r.lot==="mega")showResMega(op.jogos,tit);else showResDupla(op.jogos,tit);
+  const info=op.grupos.map((g,i)=>`<b>Grupo ${i+1}</b> (${g.tamanho} dezenas, ${g.jogos.length} jogos${g.completo?", garantia completa":", cobertura "+pct(g.cobertura)}): ${g.dezenas.map(n=>String(n).padStart(2,"0")).join(" ")}`).join("<br>");
+  _id(r.lot==="mega"?"mega-rc":"dupla-rc").insertAdjacentHTML("afterbegin",`<div class="aviso ao" style="margin-bottom:8px;font-size:11px;line-height:1.5">${info}</div>`);
+};
+
 // Seletor de dezenas por jogo — mesmo visual do da Lotofacil (botoes lado a lado, o escolhido em verde).
 function seletorDezenas(ops){
   return `<div class="ilabel">Dezenas por jogo</div><div style="display:flex;gap:8px;margin-bottom:10px">`+
     ops.map((n,i)=>`<button onclick="selN(${n},this)" style="flex:1;padding:8px;border-radius:8px;background:${i?"var(--cinza2)":"var(--verde2)"};color:${i?"var(--cinza4)":"#fff"};font-weight:700;font-size:12px">${n}</button>`).join("")+`</div>`;
 }
-function fmtR(v){return "R$\u00a0"+v.toFixed(2).replace(".",",");}
+function fmtR(v){return "R$\u00a0"+v.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});}
 // Quantos jogos de n dezenas cabem no orcamento v (conta em centavos, sem erro de arredondamento).
 function calcDupla(v,n){return calcTab(TAB_DUPLA,v,n);}
 function calcTab(tab,v,n){
@@ -865,7 +952,9 @@ function avisoMinDupla(v,n){return avisoMin(TAB_DUPLA,v,n);}
 function avisoMin(tab,v,n){return `Orcamento insuficiente: voce informou ${fmtR(v)}, e 1 jogo de ${n} dezenas custa ${fmtR(tab[n])}. Valor minimo: ${fmtR(tab[n])}.`;}
 window.selN=(n,btn)=>{_nums=n;btn.parentNode.querySelectorAll("button").forEach(b=>{b.style.background=b===btn?"var(--verde2)":"var(--cinza2)";b.style.color=b===btn?"#fff":"var(--cinza4)";});prevOrc();};
 _id("orc-v").addEventListener("input",prevOrc);
+window.prevOrc=()=>prevOrc(); // usado pelo seletor de garantia (onchange)
 function prevOrc(){
+  const _nums=numsOrc();
   const v=parseFloat(_id("orc-v").value.replace(",","."));
   const p=_id("orc-prev");
   const tab=TAB_ORC[orcTipo];
@@ -887,12 +976,20 @@ function prevOrc(){
   }
 }
 window.confOrc=async()=>{
+  const _nums=numsOrc();
   const v=parseFloat(_id("orc-v").value.replace(",","."));
   if(isNaN(v)||v<=0){const av=_id("m-orc-av");av.style.display="block";av.textContent="Digite um valor valido.";return;}
   // Dupla Sena: sem dinheiro para 1 jogo, mantem a janela aberta com o aviso e o valor minimo.
   const tabC=TAB_ORC[orcTipo];
   if(tabC&&calcTab(tabC,v,_nums).qtd<=0){const av=_id("m-orc-av");av.style.display="block";av.textContent=avisoMin(tabC,v,_nums);return;}
   fechaM("m-orc");
+  if(orcTipo!=="lf"&&_modoOrc==="fech"){
+    if(orcTipo==="mega"&&!anMega){toast("Baixe o historico da Mega-Sena.");return;}
+    if(orcTipo==="dupla"&&!anDupla){toast("Baixe o historico da Dupla Sena.");return;}
+    if(!isPrem()){toast("Fechamento com favoritas e funcao Premium.");irT("t-conta");return;}
+    await pedirFech(orcTipo,_id("orc-gar").value,calcTab(TAB_ORC[orcTipo],v,6).qtd,v);
+    return;
+  }
   if(orcTipo==="lf"){
     if(!anLF){toast("Baixe o historico primeiro.");return;}
     if(!isPrem()){toast("Orcamento disponivel apenas no Premium.");irT("t-conta");return;}
