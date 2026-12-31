@@ -26,4 +26,9 @@ jobs:
           fi
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$HOOK")
           echo "Render respondeu: $code"
+          # O Render e so a reserva (o principal e o Cloud Run): se estiver suspenso (409), so avisa.
+          if [ "$code" = "409" ]; then
+            echo "::warning::Render recusou o deploy (409 - conta suspensa?). O servidor principal e o Cloud Run."
+            exit 0
+          fi
           [ "$code" -ge 200 ] && [ "$code" -lt 300 ]
