@@ -35,6 +35,13 @@ o admin mexer nos campos `premium` e `premiumAte`.
 ### Liberar Premium manualmente pelo Console (alternativa)
 `usuarios/{uid}` → `premium: true` e `premiumAte: (timestamp da data de vencimento)`.
 
+## Servidor de geração (pasta `server/`)
+- **Principal:** Google Cloud Run, São Paulo — https://bola-marcada-602280243063.southamerica-east1.run.app
+  (projeto `bolamarcada-2026`, faturamento ligado, alerta de gasto de R$ 5). Sem chave: usa a
+  conta de serviço do Firebase. Publicar: `bash scripts/deploy_cloudrun.sh`
+- **Reserva:** Render — https://bola-marcada.onrender.com (atualiza sozinho pelo workflow
+  `deploy-render.yml`). O app só usa a reserva se o principal não responder.
+
 ## Atualização no PC (plano B da Caixa)
 Desde 29/11/2026 a Caixa bloqueia os servidores do GitHub. Além das fontes alternativas,
 o PC do dono roda `scripts/atualizar_pc.sh` todo dia às 21h45 e 23h30 (systemd --user):

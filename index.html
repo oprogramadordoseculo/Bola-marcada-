@@ -462,7 +462,8 @@ const TAB_MEGA={6:6.00,7:42.00,8:168.00};
 const TAB_ORC={mega:TAB_MEGA,dupla:TAB_DUPLA};
 const DIAS_PREM=30;
 // Servidor que gera os jogos (Render). Troque se o endereco do Render for diferente.
-const API="https://bola-marcada.onrender.com";
+// Principal: Google Cloud Run (Sao Paulo). Reserva: Render (usado so se o principal nao responder).
+const APIS=["https://bola-marcada-602280243063.southamerica-east1.run.app","https://bola-marcada.onrender.com"];
 // Resultados ficam neste mesmo site (pasta data/), atualizados todo dia pelo GitHub Actions.
 const DADOS={lf:"./data/lotofacil.json",mega:"./data/megasena.json",dupla:"./data/duplasena.json"};
 
@@ -552,23 +553,33 @@ const gerRest=()=>isPrem()?999:Math.max(0,LIM_G-usadasHoje());
 // ── SERVIDOR ──
 // O Render gratis "dorme" sem uso; a primeira chamada pode levar ate ~1 minuto.
 let _acordado=false;
-function acordarServidor(){fetch(API+"/saude").then(r=>{if(r.ok)_acordado=true;}).catch(()=>{});}
+let _apiOk=0; // indice do servidor que respondeu por ultimo
+function acordarServidor(){fetch(APIS[_apiOk]+"/saude").then(r=>{if(r.ok)_acordado=true;}).catch(()=>{});}
 async function gerarServ(acao,params={}){
   if(!u)throw new Error("Faca login novamente.");
   const tk=await u.getIdToken();
-  const aviso=setTimeout(()=>{if(!_acordado)toast("Ligando o servidor... pode levar ate 1 minuto na primeira vez.");},2500);
-  const ctl=new AbortController(),lim=setTimeout(()=>ctl.abort(),100000);
+  const aviso=setTimeout(()=>{if(!_acordado)toast("Ligando o servidor... aguarde alguns segundos.");},2500);
+  const ordem=[_apiOk,...APIS.map((_,i)=>i).filter(i=>i!==_apiOk)];
+  let ultimoErro=null;
   try{
-    const r=await fetch(API+"/gerar",{method:"POST",headers:{"Authorization":"Bearer "+tk,"Content-Type":"application/json"},body:JSON.stringify({acao,...params}),signal:ctl.signal});
-    _acordado=true;
-    const j=await r.json().catch(()=>({erro:"Resposta invalida do servidor."}));
-    if(!r.ok){const e=new Error(j.erro||("Erro "+r.status));e.status=r.status;throw e;}
-    return j;
-  }catch(e){
-    if(e.name==="AbortError")throw new Error("O servidor demorou demais. Tente de novo.");
-    if(e instanceof TypeError)throw new Error("Sem conexao com o servidor. Tente de novo.");
-    throw e;
-  }finally{clearTimeout(aviso);clearTimeout(lim);}
+    for(const i of ordem){
+      const ctl=new AbortController(),lim=setTimeout(()=>ctl.abort(),i===0?60000:100000);
+      try{
+        const r=await fetch(APIS[i]+"/gerar",{method:"POST",headers:{"Authorization":"Bearer "+tk,"Content-Type":"application/json"},body:JSON.stringify({acao,...params}),signal:ctl.signal});
+        // servidor fora do ar/suspenso: tenta o proximo (o pedido nao chegou a ser processado)
+        if(r.status===502||r.status===503||r.status===504){ultimoErro=new Error("Servidor indisponivel.");continue;}
+        _acordado=true;_apiOk=i;
+        const j=await r.json().catch(()=>({erro:"Resposta invalida do servidor."}));
+        if(!r.ok){const e=new Error(j.erro||("Erro "+r.status));e.status=r.status;throw e;}
+        return j;
+      }catch(e){
+        if(e.status)throw e;                    // erro de verdade do servidor (limite, Premium...): nao repete
+        ultimoErro=e;                           // sem conexao ou demorou: tenta o proximo servidor
+      }finally{clearTimeout(lim);}
+    }
+    if(ultimoErro&&ultimoErro.name==="AbortError")throw new Error("O servidor demorou demais. Tente de novo.");
+    throw new Error("Sem conexao com o servidor. Tente de novo.");
+  }finally{clearTimeout(aviso);}
 }
 // Chama o servidor e mostra o resultado na aba certa.
 let _gerando=false;

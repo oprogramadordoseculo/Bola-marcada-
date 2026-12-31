@@ -1,11 +1,13 @@
-// Servidor de geracao de jogos — 15 Pontos (roda no Render, plano gratis).
+// Servidor de geracao de jogos — 15 Pontos.
+// Principal: Google Cloud Run (sao paulo). Reserva: Render (plano gratis).
 // Variaveis de ambiente:
-//   FIREBASE_SA  = conteudo do JSON da conta de servico do Firebase (obrigatorio)
+//   FIREBASE_SA  = conteudo do JSON da conta de servico do Firebase (obrigatorio no Render;
+//                  no Cloud Run nao precisa — usa a identidade do projeto)
 //   DATA_BASE    = de onde baixar os resultados (padrao: o proprio site no GitHub Pages)
 //   ORIGENS      = sites autorizados a chamar o servidor, separados por virgula
 //   PORT         = porta (o Render define sozinho)
 import http from "node:http";
-import { initializeApp, cert } from "firebase-admin/app";
+import { initializeApp, cert, applicationDefault } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { criarHandler, prepararDados, hojeSP, LIM_GRATIS } from "./app.js";
@@ -23,10 +25,17 @@ function lerChave(txt) {
   for (const k of ["project_id", "client_email", "private_key"]) if (!sa[k]) throw new Error(`FIREBASE_SA sem o campo "${k}" — parece incompleta.`);
   return sa;
 }
-let sa;
-try { sa = lerChave(process.env.FIREBASE_SA); console.log("Chave OK — projeto", sa.project_id); }
-catch (e) { console.error("ERRO:", e.message); process.exit(1); }
-initializeApp({ credential: cert(sa) });
+// No Google Cloud Run (K_SERVICE definido) o servidor usa a identidade do proprio projeto:
+// nao precisa de chave. No Render (ou no PC) usa a chave da variavel FIREBASE_SA.
+if (process.env.K_SERVICE && !process.env.FIREBASE_SA) {
+  initializeApp({ credential: applicationDefault(), projectId: process.env.GOOGLE_CLOUD_PROJECT || "bolamarcada-2026" });
+  console.log("Cloud Run: usando a identidade do projeto (sem chave)");
+} else {
+  let sa;
+  try { sa = lerChave(process.env.FIREBASE_SA); console.log("Chave OK — projeto", sa.project_id); }
+  catch (e) { console.error("ERRO:", e.message); process.exit(1); }
+  initializeApp({ credential: cert(sa) });
+}
 const auth = getAuth(), db = getFirestore();
 
 const DATA_BASE = process.env.DATA_BASE || "https://oprogramadordoseculo.github.io/Bola-marcada-/data/";
