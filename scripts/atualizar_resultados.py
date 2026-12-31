@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Atualiza data/*.json com os resultados oficiais das loterias.
 
-Fontes, em ordem: API da Caixa e, se ela recusar (desde 29/11/2026 a Caixa bloqueia os
+Fontes, em ordem: API da Caixa, a mesma API pelo servidor do app no Cloud Run e, se falharem (desde 29/11/2026 a Caixa bloqueia os
 servidores do GitHub com erro 403), duas APIs publicas que espelham os resultados da Caixa.
 Os numeros das tres fontes foram conferidos e sao identicos.
 
@@ -23,6 +23,10 @@ import urllib.request
 FONTES = [
     ("Caixa", "https://servicebus2.caixa.gov.br/portaldeloterias/api/{jogo}",
      "https://servicebus2.caixa.gov.br/portaldeloterias/api/{jogo}/{n}"),
+    # Mesma API oficial da Caixa, repassada pelo servidor do app no Cloud Run (Sao Paulo),
+    # que a Caixa aceita. E a fonte oficial quando o GitHub e bloqueado.
+    ("Caixa via Cloud Run", "https://bola-marcada-602280243063.southamerica-east1.run.app/caixa/{jogo}",
+     "https://bola-marcada-602280243063.southamerica-east1.run.app/caixa/{jogo}/{n}"),
     ("guidi.dev.br", "https://api.guidi.dev.br/loteria/{jogo}/ultimo",
      "https://api.guidi.dev.br/loteria/{jogo}/{n}"),
     ("loteriascaixa-api", "https://loteriascaixa-api.herokuapp.com/api/{jogo}/latest",

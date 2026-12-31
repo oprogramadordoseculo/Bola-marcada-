@@ -22,7 +22,11 @@ const handler = criarHandler({
   perfil: async (uid) => perfis[uid],
   consumir: async (uid) => { usados[uid] = (usados[uid] || 0) + 1; if (usados[uid] > LIM_GRATIS) { const e = new Error("Limite diario atingido! Faca upgrade Premium."); e.status = 429; throw e; } return LIM_GRATIS - usados[uid]; },
   dados: async () => dados,
+  // Caixa falsa: conta as consultas para testar a memoria
+  buscarCaixa: async (jogo, n) => { caixaChamadas.push(jogo + "/" + (n || "ultimo")); if (n === "99999") { const e = new Error("Caixa respondeu 404"); e.status = 502; throw e; }
+    return { numero: Number(n || 3867), dataApuracao: "30/12/2026", listaDezenas: ["01", "02", "03", "04", "05", "06"], listaDezenasSegundoSorteio: jogo === "duplasena" ? ["07", "08", "09", "10", "11", "12"] : null, extra: "nao deve vazar" }; },
 });
+const caixaChamadas = [];
 const srv = http.createServer(handler); await new Promise((r) => srv.listen(0, r));
 const base = `http://127.0.0.1:${srv.address().port}`;
 const gerar = async (tk, corpo) => { const r = await fetch(base + "/gerar", { method: "POST", headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json", Origin: "https://site.teste" }, body: JSON.stringify(corpo) }); return { st: r.status, j: await r.json(), cors: r.headers.get("access-control-allow-origin") }; };
@@ -175,6 +179,16 @@ await t("dupla misto: divisao 50/20/30, jogos de 6 e 8, fechamento no padrao", a
   }
   assert.equal((await gerar("gratis", { acao: "duplaMisto", valor: 100 })).st, 403, "Premium");
   assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 2 })).st, 400, "abaixo de R$ 3");
+});
+await t("rota /caixa: lista fechada, memoria e campos minimos", async () => {
+  const get = async (p) => { const r = await fetch(base + p); return { st: r.status, j: await r.json() }; };
+  let r = await get("/caixa/lotofacil"); assert.equal(r.st, 200); assert.equal(r.j.numero, 3867); assert.equal(r.j.extra, undefined, "so campos necessarios");
+  await get("/caixa/lotofacil"); assert.equal(caixaChamadas.filter((c) => c === "lotofacil/ultimo").length, 1, "2a consulta vem da memoria");
+  r = await get("/caixa/duplasena/3050"); assert.equal(r.j.numero, 3050); assert.equal(r.j.listaDezenasSegundoSorteio.length, 6);
+  assert.equal((await get("/caixa/quina")).st, 404, "loteria fora da lista");
+  assert.equal((await get("/caixa/lotofacil/abc")).st, 404);
+  assert.equal((await get("/caixa/../segredo")).st, 404);
+  assert.equal((await get("/caixa/megasena/99999")).st, 502, "erro da Caixa vira 502");
 });
 await t("acao desconhecida -> 400", async () => { assert.equal((await gerar("prem", { acao: "hack" })).st, 400); });
 await t("todas as opcoes de fechamento rodam", async () => { for (const op of FECH_OK) { const r = await executar("lfFech", { op }, dados, perfis.prem, null); assert.ok(r.combos.length >= 1, op); } });

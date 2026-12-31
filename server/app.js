@@ -219,8 +219,40 @@ export async function executar(acao, p, dados, perfil, consumir) {
 }
 
 // Cria o handler HTTP. deps: {origens, verificarToken(token)->uid, perfil(uid), consumir(uid), dados()}
+// ---------- Resultados oficiais da Caixa, repassados pelo servidor ----------
+// A Caixa bloqueia o GitHub (servidores fora do Brasil), mas aceita o Cloud Run em Sao Paulo.
+// O atualizador diario usa esta rota como fonte oficial. Lista fechada de loterias, so numeros,
+// memoria (10 min p/ o ultimo concurso, 1 dia p/ concurso especifico) e limite de 200 consultas/hora.
+const CAIXA = "https://servicebus2.caixa.gov.br/portaldeloterias/api/";
+const JOGOS_CAIXA = new Set(["lotofacil", "megasena", "duplasena"]);
+export async function buscarCaixaReal(jogo, n) {
+  const r = await fetch(CAIXA + jogo + (n ? "/" + n : ""), { headers: { "User-Agent": "Mozilla/5.0 (atualizador-resultados)", Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) { const e = new Error("Caixa respondeu " + r.status); e.status = 502; throw e; }
+  return r.json();
+}
+function criarRotaCaixa(buscar) {
+  const memoria = new Map(); let consultas = [];
+  return async (pathname) => {
+    const m = pathname.match(/^\/caixa\/([a-z]+)(?:\/(\d{1,5}))?$/);
+    if (!m || !JOGOS_CAIXA.has(m[1])) { const e = new Error("Loteria invalida."); e.status = 404; throw e; }
+    const chave = m[1] + "/" + (m[2] || "ultimo"), agora = Date.now(), validade = m[2] ? 86400000 : 600000;
+    const guardado = memoria.get(chave);
+    if (guardado && agora - guardado.em < validade) return guardado.dados;
+    consultas = consultas.filter((t) => agora - t < 3600000);
+    if (consultas.length >= 200) { const e = new Error("Muitas consultas. Tente mais tarde."); e.status = 429; throw e; }
+    consultas.push(agora);
+    const d = await buscar(m[1], m[2]);
+    // devolve so o necessario (mesmos nomes de campo da Caixa)
+    const dados = { numero: d.numero, dataApuracao: d.dataApuracao, listaDezenas: d.listaDezenas, listaDezenasSegundoSorteio: d.listaDezenasSegundoSorteio || null, fonte: "Caixa (via servidor 15 Pontos)" };
+    if (memoria.size > 500) memoria.clear();
+    memoria.set(chave, { em: agora, dados });
+    return dados;
+  };
+}
+
 export function criarHandler(deps) {
   const ocupado = new Set(), janela = new Map();
+  const rotaCaixa = criarRotaCaixa(deps.buscarCaixa || buscarCaixaReal);
   return async (req, res) => {
     const origem = req.headers.origin || "";
     const cors = deps.origens.includes(origem) ? {
@@ -231,6 +263,10 @@ export function criarHandler(deps) {
     if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
     const url = new URL(req.url, "http://x");
     if (req.method === "GET" && url.pathname === "/saude") return enviar(200, { ok: true });
+    if (req.method === "GET" && url.pathname.startsWith("/caixa/")) {
+      try { return enviar(200, await rotaCaixa(url.pathname)); }
+      catch (e) { if (!e.status) console.error(e); return enviar(e.status || 502, { erro: e.status ? e.message : "Caixa indisponivel." }); }
+    }
     if (req.method !== "POST" || url.pathname !== "/gerar") return enviar(404, { erro: "Nao encontrado." });
 
     let uid = null;
