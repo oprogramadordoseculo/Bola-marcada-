@@ -3,7 +3,9 @@
 import fs from "node:fs";
 import * as G from "./gerador.js";
 import { gerarEmDuasMetades } from "./espalhado.js";
-import { fechamentoOrcamento, CONFIG as CFG_FECH } from "./fechorc.js";
+import { fechamentoOrcamento, CONFIG as CFG_FECH, notasDezenas, montarGrupo, fechamentoGrupo, simularChances } from "./fechorc.js";
+import { gerarEspalhado } from "./espalhado.js";
+import { analisarPadrao } from "./padrao.js";
 
 // Fechamentos pre-calculados (posicoes 0..n-1), gerados e conferidos por gerar_fechamentos.js.
 const FECHAMENTOS = JSON.parse(fs.readFileSync(new URL("./fechamentos.json", import.meta.url), "utf8"));
@@ -56,6 +58,12 @@ function cfgLF(an, n) {
     maxIguais: n === 16 ? 15 : 14, extra: (c, q, fr) => G.pontLF(c, q, fr) };
 }
 const QD_D = [new Set(G.rng(1, 13)), new Set(G.rng(13, 25)), new Set(G.rng(25, 38)), new Set(G.rng(38, 51))];
+
+// Um jogo de n dezenas equivale a todos os jogos de 6 dentro dele (para simular a chance).
+function* combinar6(j, ini = 0, cur = []) {
+  if (cur.length === 6) { yield cur.slice(); return; }
+  for (let i = ini; i <= j.length - (6 - cur.length); i++) { cur.push(j[i]); yield* combinar6(j, i + 1, cur); cur.pop(); }
+}
 
 function erro(status, msg) { const e = new Error(msg); e.status = status; return e; }
 const inteiro = (v, min, max) => { const n = Math.floor(Number(v)); if (!Number.isFinite(n) || n < min || n > max) throw erro(400, "Valor invalido."); return n; };
@@ -165,6 +173,40 @@ export async function executar(acao, p, dados, perfil, consumir) {
       const jaSorteados = new Set(historico.map((s) => [...s].sort((a, b) => a - b).join(",")));
       const r = fechamentoOrcamento(l, { historico, qtd: q, garantia: gar, jaSorteados, filtro: l === "mega" ? (c) => G.filtMega(c) : G.filtDupla });
       return { ...r, lot: l, concurso: (l === "mega" ? mega.ultimo : dupla.ultimo) + 1, tipo: "Fechamento por orcamento", titulo: "Fechamento por orcamento", combos: [], restantes };
+    }
+    case "duplaMisto": {
+      // Dupla Sena "misto": 50% espalhado de 6 dezenas, 20% espalhado de 8 dezenas e 30% num
+      // fechamento (terno se 3 cairem num grupo de 30 favoritas) so com jogos "no padrao" dos
+      // ultimos 300 concursos. Premium (tem fechamento). Recebe o valor e divide no servidor.
+      precisaPrem();
+      const vc = Math.round(Number(p.valor) * 100);
+      if (!Number.isFinite(vc) || vc < 300 || vc > 100000000) throw erro(400, "Valor invalido.");
+      const P6 = Math.round(PRECO_DUPLA[6] * 100), P8 = Math.round(PRECO_DUPLA[8] * 100);
+      let n8 = Math.floor(vc * 0.2 / P8), nF = Math.floor(vc * 0.3 / P6);
+      // o que nao der para jogos de 8 (minimo R$ 84) vai para o espalhado de 6
+      let n6 = Math.floor((vc - n8 * P8 - nF * P6) / P6);
+      while (n6 + n8 + nF > MAX_JOGOS) { if (n6 > 0) n6 -= 1; else if (nF > 0) nF -= 1; else n8 -= 1; }
+      const todos = []; for (let i = 0; i < dupla.d1.length; i++) { todos.push(dupla.d1[i]); if (dupla.d2[i]) todos.push(dupla.d2[i]); }
+      const pad = analisarPadrao(dupla.d1, dupla.d2);
+      const jaSorteados = new Set(todos.map((s) => [...s].sort((a, b) => a - b).join(",")));
+      const grupo = montarGrupo(50, 30, notasDezenas(todos, 50));
+      const fech = nF ? fechamentoGrupo(grupo, "3-3", nF, { filtro: pad.filtro, estrito: true, jaSorteados, total: 50 }) : { jogos: [], cobertura: 0 };
+      const oito = n8 ? gerarEspalhado(cfgDupla(todos, 8), n8, fech.jogos) : [];
+      const seis = n6 ? gerarEspalhado(cfgDupla(todos, 6), n6, [...fech.jogos, ...oito]) : [];
+      const custo = (seis.length + fech.jogos.length) * PRECO_DUPLA[6] + oito.length * PRECO_DUPLA[8];
+      const padrao = { concursos: pad.concursos, sorteios: pad.sorteios, caracteristicas: pad.caracteristicas, combinado: pad.combinado, backtest: pad.backtest };
+      const todosJogos = [...seis, ...oito, ...fech.jogos];
+      return {
+        combos: todosJogos, lot: "dupla", concurso: dupla.ultimo + 1, restantes,
+        tipo: `Dupla misto ${seis.length}x6 + ${oito.length}x8 + ${fech.jogos.length} fech`,
+        titulo: `Misto — ${seis.length} jogo(s) de 6 + ${oito.length} de 8 + ${fech.jogos.length} do fechamento — total R$ ${custo.toFixed(2).replace(".", ",")}`,
+        partes: {
+          seis: { jogos: seis.length, custo: seis.length * PRECO_DUPLA[6] },
+          oito: { jogos: oito.length, custo: oito.length * PRECO_DUPLA[8] },
+          fechamento: { jogos: fech.jogos.length, custo: fech.jogos.length * PRECO_DUPLA[6], grupo, cobertura: fech.cobertura, noPadrao: fech.jogos.filter(pad.filtro).length },
+        },
+        custo, padrao, chances: simularChances("dupla", todosJogos.flatMap((j) => (j.length === 6 ? [j] : [...combinar6(j)]))),
+      };
     }
     case "dupla8": {
       combos = G.gerar8Dupla(dupla.d1, dupla.d2).combos;

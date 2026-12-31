@@ -160,6 +160,22 @@ await t("fechamento por orcamento: 3 grupos, opcoes A e B, garantia conferida po
   assert.equal((await gerar("prem", { acao: "fechOrc", lot: "mega", garantia: "3-3", qtd: 10 })).st, 400, "Mega nao premia terno");
   assert.equal((await gerar("prem", { acao: "fechOrc", lot: "lf", garantia: "5-5", qtd: 10 })).st, 400);
 });
+await t("dupla misto: divisao 50/20/30, jogos de 6 e 8, fechamento no padrao", async () => {
+  for (const [valor, n6, n8, nF] of [[100, 23, 0, 10], [420, 70, 1, 42], [1000, 177, 2, 100]]) {
+    const r = await executar("duplaMisto", { valor }, dados, perfis.prem, null);
+    const P = r.partes;
+    assert.deepEqual([P.seis.jogos, P.oito.jogos, P.fechamento.jogos], [n6, n8, nF], `divisao de R$ ${valor}`);
+    assert.ok(r.custo <= valor, "nao passa do orcamento");
+    assert.equal(r.combos.length, n6 + n8 + nF);
+    assert.ok(r.combos.slice(0, n6).every((c) => c.length === 6) && r.combos.slice(n6, n6 + n8).every((c) => c.length === 8) && r.combos.slice(n6 + n8).every((c) => c.length === 6), "ordem e tamanhos");
+    assert.equal(new Set(r.combos.map((c) => c.join(","))).size, r.combos.length, "sem jogos repetidos");
+    assert.equal(P.fechamento.noPadrao, nF, "fechamento 100% no padrao");
+    assert.ok(r.combos.slice(n6 + n8).every((c) => c.every((x) => P.fechamento.grupo.includes(x))), "fechamento dentro do grupo de 30");
+    assert.equal(r.padrao.caracteristicas.length, 9); assert.ok(r.padrao.backtest.noPadraoRecentes > 0);
+  }
+  assert.equal((await gerar("gratis", { acao: "duplaMisto", valor: 100 })).st, 403, "Premium");
+  assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 2 })).st, 400, "abaixo de R$ 3");
+});
 await t("acao desconhecida -> 400", async () => { assert.equal((await gerar("prem", { acao: "hack" })).st, 400); });
 await t("todas as opcoes de fechamento rodam", async () => { for (const op of FECH_OK) { const r = await executar("lfFech", { op }, dados, perfis.prem, null); assert.ok(r.combos.length >= 1, op); } });
 srv.close();

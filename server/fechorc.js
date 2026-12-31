@@ -129,15 +129,22 @@ export function fechamentoGrupo(grupo, garantia, maxJogos, extras = {}) {
   const ganho = (b) => { let g = 0; alvosCobertos(b, v, t, m, (r) => { if (!cob[r]) g++; }); return g; };
   while (jogos.length < maxJogos && cobertos < totalAlvos) {
     const cands = todosBlocos || Array.from({ length: amostra }, () => embaralha([...Array(v).keys()]).slice(0, K).sort((a, b) => a - b));
-    let melhor = null, nota = -Infinity;
-    for (const b of cands) {
-      const dez = b.map((i) => grupo[i]), tk = dez.join(",");
-      if (usados.has(tk) || jaSorteados.has(tk)) continue;     // nunca repete jogo nem combinacao ja sorteada
-      const g = ganho(b); if (g === 0) continue;
-      // desempate: passa nos filtros da loteria e e pouco popular (menos divisao de premio)
-      const n = g - (filtro(dez) ? 0 : 0.5) - 0.05 * popularidade(dez, totalVolante);
-      if (n > nota) { nota = n; melhor = b; }
-    }
+    // estrito: so aceita jogos que passam no filtro (ex.: "no padrao"); se nenhum passar, libera
+    const escolher = (soFiltro) => {
+      let melhor = null, nota = -Infinity;
+      for (const b of cands) {
+        const dez = b.map((i) => grupo[i]), tk = dez.join(",");
+        if (usados.has(tk) || jaSorteados.has(tk)) continue;     // nunca repete jogo nem combinacao ja sorteada
+        const passa = filtro(dez);
+        if (soFiltro && !passa) continue;
+        const g = ganho(b); if (g === 0) continue;
+        // desempate: passa nos filtros da loteria e e pouco popular (menos divisao de premio)
+        const n = g - (passa ? 0 : 0.5) - 0.05 * popularidade(dez, totalVolante);
+        if (n > nota) { nota = n; melhor = b; }
+      }
+      return melhor;
+    };
+    const melhor = (extras.estrito && escolher(true)) || escolher(false);
     if (!melhor) break;
     alvosCobertos(melhor, v, t, m, (r) => { if (!cob[r]) { cob[r] = 1; cobertos++; } });
     const dez = melhor.map((i) => grupo[i]); jogos.push(dez); usados.add(dez.join(","));
