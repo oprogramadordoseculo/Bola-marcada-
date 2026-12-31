@@ -1149,22 +1149,91 @@ window.loadH=async()=>{
     const nomeLot={lf:"Lotofacil",mega:"Mega-Sena",dupla:"Dupla Sena"}[g[0].lot]||"";
     const conc=g[0].concurso?` · concurso ${g[0].concurso}`:"";
     const estado=mel!==null?" · Melhor: "+mel+" pts":(g[0].concurso?" · aguardando sorteio":"");
-    card.innerHTML=`<div class="hdata">${dt}</div><div class="htipo">${tp}</div><div class="hinfo">${nomeLot}${conc} · ${g.length} jogo(s)${estado}</div>`;
-    card.onclick=()=>abrirGrp(dt,tp,g);lista.appendChild(card);
+    card.innerHTML=`<div style="display:flex;gap:8px;align-items:center"><div style="flex:1;min-width:0"><div class="hdata">${dt}</div><div class="htipo">${tp}</div><div class="hinfo">${nomeLot}${conc} · ${g.length} jogo(s)${estado}</div></div><button class="btn btn-verde btn-sm hconf" style="width:auto;margin:0;padding:8px 10px;flex-shrink:0">&#127919; Conferir</button></div>`;
+    card.onclick=()=>abrirGrp(dt,tp,g);
+    card.querySelector(".hconf").onclick=e=>{e.stopPropagation();abrirGrp(dt,tp,g);conferirGrp();};
+    lista.appendChild(card);
   }
 };
 function abrirGrp(dt,tp,g){
   _grpAtual=g;_id("mg-imp").style.display=(g[0].lot==="lf"||(!g[0].lot&&g[0].numeros.trim().split(/\s+/).length>=15))?"block":"none";
   _id("mg-tit").textContent=`[${dt}] ${tp}`;
   const res=g.find(r=>r.resultado);
-  _id("mg-cont").innerHTML=(res?`<div class="aviso ao" style="margin-bottom:8px">Resultado do concurso ${res.concurso}: ${res.resultado}</div>`:"")+
+  _id("mg-cont").innerHTML=`<div id="mg-lista">`+(res?`<div class="aviso ao" style="margin-bottom:8px">Resultado do concurso ${res.concurso}: ${res.resultado}</div>`:"")+
     g.map(r=>{
       const pts=r.pontos!=null?`<span class="dest">${r.pontos} pts</span>`+(r.pontos1!=null?` (1º sorteio: ${r.pontos1} · 2º: ${r.pontos2})`:""):(r.concurso?`Aguardando o concurso ${r.concurso}`:"Nao conferido");
       return`<div class="crow"><div class="cnums">${r.numeros}</div><div class="cpts">${pts}</div></div>`;
-    }).join("")+
-    `<button class="btn btn-verde btn-sm" style="margin-top:10px" onclick="copiarGrp()">&#128203;  Copiar os ${g.length} jogos</button>`;
+    }).join("")+`</div>`+
+    `<div id="mg-conf"></div>`+
+    `<button class="btn btn-ouro btn-sm" style="margin-top:10px" onclick="conferirGrp()">&#127919;  Conferir pontuacao</button>`+
+    `<button class="btn btn-verde btn-sm" onclick="copiarGrp()">&#128203;  Copiar os ${g.length} jogos</button>`;
   _id("m-grp").classList.add("aberto");
 }
+
+// ── CONFERIR PONTUACAO (no aparelho, com os resultados oficiais do proprio site) ──
+// Identifica a loteria sozinho, acha o resultado do concurso dos jogos e mostra os acertos.
+// Nao depende do servidor de geracao.
+const CONF_LOT={
+  lf:{nome:"Lotofacil",sorteio:15,premios:[11,12,13,14,15],nomes:{11:"11 pontos",12:"12 pontos",13:"13 pontos",14:"14 pontos",15:"15 pontos"}},
+  mega:{nome:"Mega-Sena",sorteio:6,premios:[4,5,6],nomes:{4:"quadra",5:"quina",6:"sena"}},
+  dupla:{nome:"Dupla Sena",sorteio:6,premios:[3,4,5,6],nomes:{3:"terno",4:"quadra",5:"quina",6:"sena"}},
+};
+const _resCache={};
+async function resultados(lot){
+  if(!_resCache[lot])_resCache[lot]=await fetchJ(DADOS[lot]);
+  return _resCache[lot];
+}
+const numsDe=r=>r.numeros.trim().split(/\s+/).map(Number);
+function identificarLot(g){
+  if(g[0].lot&&CONF_LOT[g[0].lot])return g[0].lot;
+  const tipo=(g[0].tipo||"").toLowerCase(),ns=g.map(numsDe),mx=Math.max(...ns.flat()),tam=Math.max(...ns.map(n=>n.length));
+  if(tam>=15&&mx<=25)return"lf";
+  if(tipo.includes("mega"))return"mega";
+  if(tipo.includes("dupla"))return"dupla";
+  if(mx>50)return"mega";
+  return"dupla";
+}
+// Premios de um jogo com n dezenas: quantos jogos simples de `base` dezenas dentro dele fazem k acertos.
+function premiosEquiv(n,h,base,faixas){
+  const out={};for(const k of faixas){const v=comb(h,k)*comb(n-h,base-k);if(v>0)out[k]=v;}
+  return out;
+}
+function textoPremios(p,nomes){
+  const ks=Object.keys(p).map(Number).sort((a,b)=>b-a);
+  return ks.length?ks.map(k=>{const c=p[k],nm=nomes[k];return /pontos$/.test(nm)?(c>1?`${c}x ${nm}`:nm):`${c} ${nm}${c>1?"s":""}`;}).join(", "):"";
+}
+window.conferirGrp=async()=>{
+  const g=_grpAtual;if(!g)return;
+  const el=_id("mg-conf");el.innerHTML=`<div class="spinner"><div class="spin"></div>Conferindo...</div>`;
+  try{
+    const lot=identificarLot(g),L=CONF_LOT[lot],res=await resultados(lot);
+    const ultimo=Math.max(...Object.keys(res).map(Number));
+    let conc=g[0].concurso?Number(g[0].concurso):null,oficial=true,aviso="";
+    if(conc&&!res[String(conc)]){el.innerHTML=`<div class="aviso ai" style="margin-top:8px">${L.nome}: estes jogos sao para o concurso <b>${conc}</b>, que ainda nao foi sorteado (ultimo resultado disponivel: ${ultimo}).</div>`;return;}
+    if(!conc){conc=ultimo;oficial=false;aviso=`<br><span style="color:var(--cinza4)">Estes jogos foram salvos sem o numero do concurso; conferidos com o ultimo resultado (${ultimo}).</span>`;}
+    const dez=res[String(conc)].map(Number);
+    const sorteios=lot==="dupla"?[dez.slice(0,6),dez.slice(6,12)]:[dez];
+    const base=lot==="lf"?15:6,fmt=a=>a.map(n=>String(n).padStart(2,"0")).join(" ");
+    const tot={};let melhor=0;const grava=[];
+    const linhas=g.map((r,i)=>{
+      const ns=numsDe(r),porSorteio=sorteios.map(s=>{const set=new Set(s);const h=ns.filter(n=>set.has(n)).length;return{h,set,p:premiosEquiv(ns.length,h,base,L.premios)};});
+      porSorteio.forEach(x=>{for(const k in x.p)tot[k]=(tot[k]||0)+x.p[k];});
+      const hMax=Math.max(...porSorteio.map(x=>x.h));melhor=Math.max(melhor,hMax);
+      const destaque=ns.map(n=>porSorteio.some(x=>x.set.has(n))?`<b style="color:var(--ouro2)">${String(n).padStart(2,"0")}</b>`:String(n).padStart(2,"0")).join(" ");
+      const det=porSorteio.map((x,j)=>`${sorteios.length>1?(j+1)+"º sorteio: ":""}${x.h} acerto(s)${textoPremios(x.p,L.nomes)?" — <b>"+textoPremios(x.p,L.nomes)+"</b>":""}`).join(" · ");
+      if(oficial&&r.id)grava.push({id:r.id,pontos:hMax,...(lot==="dupla"?{pontos1:porSorteio[0].h,pontos2:porSorteio[1].h}:{}),resultado:fmt(dez)});
+      return`<div class="crow"><div class="cnums">${String(i+1).padStart(2,"0")}: ${destaque}</div><div class="cpts">${det}</div></div>`;
+    }).join("");
+    const resumoPremios=textoPremios(tot,L.nomes);
+    const lista=_id("mg-lista");if(lista)lista.style.display="none"; // a conferencia mostra os mesmos jogos, com os acertos
+    el.innerHTML=`<div class="aviso ao" style="margin-top:0;font-size:12px;line-height:1.5"><b>${L.nome} — concurso ${conc}</b>${oficial?"":" (ultimo resultado)"}<br>${sorteios.map((s,j)=>(sorteios.length>1?(j+1)+"º sorteio: ":"Resultado: ")+fmt(s)).join("<br>")}${aviso}<br>Melhor jogo: <b>${melhor} acerto(s)</b> · ${resumoPremios?"Premios: <b>"+resumoPremios+"</b>":"nenhum premio"}</div>${linhas}`;
+    if(grava.length&&u){
+      try{for(let i=0;i<grava.length;i+=450){const b=writeBatch(db);grava.slice(i,i+450).forEach(({id,...d})=>b.set(doc(db,"combinacoes",u.uid,"jogos",id),d,{merge:true}));await b.commit();}
+        g.forEach(r=>{const x=grava.find(y=>y.id===r.id);if(x)Object.assign(r,x);});}
+      catch(e){console.warn("gravar pontos",e);}
+    }
+  }catch(e){el.innerHTML=`<div class="aviso ae" style="margin-top:8px">Nao foi possivel conferir: ${e.message}</div>`;}
+};
 // Copia os jogos do grupo como texto (um jogo por linha), para colar num documento/PDF.
 window.copiarGrp=async()=>{
   if(!_grpAtual)return;
