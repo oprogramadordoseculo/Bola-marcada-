@@ -178,18 +178,22 @@ await t("dupla misto: divisao 50/20/30, jogos de 6 e 8, fechamento no padrao", a
     assert.ok(r.combos.slice(n6 + n8).every((c) => c.every((x) => P.fechamento.grupo.includes(x))), "fechamento dentro do grupo de 30");
     assert.equal(r.padrao.caracteristicas.length, 9); assert.ok(r.padrao.backtest.noPadraoRecentes > 0);
   }
-  // Misto 8: 20% em jogos de 10 (arredonda para cima se couber), 50% em jogos de 8 e a sobra em jogos de 6
-  for (const [valor, n8, n6, n10, nF] of [[100, 0, 23, 0, 10], [1000, 0, 23, 1, 100], [1500, 5, 0, 1, 150], [3000, 17, 14, 1, 300], [4725, 24, 2, 2, 472]]) {
+  // Misto 8: 30% em jogos de 10 (so arredonda para cima a partir de meio jogo); o resto meio a meio
+  // entre espalhado de 8 e fechamento no padrao de 8; o que nao fechar um jogo de 8 vira jogos de 6
+  for (const [valor, n8, n6, n10, nF] of [[1050, 3, 0, 1, 2], [1500, 5, 10, 1, 5], [3000, 14, 6, 1, 14], [4725, 21, 7, 2, 20]]) {
     const r = await executar("duplaMisto", { valor, base: 8 }, dados, perfis.prem, null);
     const P = r.partes;
-    assert.deepEqual([...P.lista.map((x) => [x.dezenas, x.jogos]), P.fechamento.jogos], [[8, n8], [6, n6], [10, n10], nF], `misto 8 de R$ ${valor}`);
-    assert.ok(r.custo <= valor, "nao passa do orcamento");
-    if (r.combos.length < 500) assert.ok(valor - r.custo < 3, "gasta o orcamento (sobra < R$ 3)");
+    assert.deepEqual([...P.lista.map((x) => [x.dezenas, x.jogos]), [P.fechamento.dezenas, P.fechamento.jogos]], [[8, n8], [6, n6], [10, n10], [8, nF]], `misto 8 de R$ ${valor}`);
+    assert.ok(r.custo <= valor && valor - r.custo < 3, "gasta o orcamento (sobra < R$ 3)");
     const tams = r.combos.map((c) => c.length).join(",");
-    assert.equal(tams, [...Array(n8).fill(8), ...Array(n6).fill(6), ...Array(n10).fill(10), ...Array(nF).fill(6)].join(","), "ordem e tamanhos");
+    assert.equal(tams, [...Array(n8).fill(8), ...Array(n6).fill(6), ...Array(n10).fill(10), ...Array(nF).fill(8)].join(","), "ordem e tamanhos");
     assert.equal(new Set(r.combos.map((c) => c.join(","))).size, r.combos.length, "sem jogos repetidos");
-    assert.equal(P.fechamento.noPadrao, nF);
+    assert.equal(P.fechamento.noPadrao, nF, "fechamento de 8 no padrao");
+    assert.ok(r.combos.slice(-nF).every((c) => c.every((x) => P.fechamento.grupo.includes(x))), "fechamento dentro do grupo de 30");
   }
+  const sem10 = await gerar("prem", { acao: "duplaMisto", valor: 1000, base: 8 });
+  assert.equal(sem10.st, 400, "sem jogo de 10 -> recusa");
+  assert.match(sem10.j.erro || JSON.stringify(sem10.j), /nao e possivel.*R\$ 1\.050,00/);
   assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 100, base: 10 })).st, 400, "base so 6 ou 8");
   assert.equal((await gerar("gratis", { acao: "duplaMisto", valor: 100 })).st, 403, "Premium");
   assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 2 })).st, 400, "abaixo de R$ 3");

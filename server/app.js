@@ -17,31 +17,35 @@ const PLF = 3.5, MAX_JOGOS = 500;
 // 6 = R$ 3,00 · 8 = R$ 84,00 (28 apostas simples) · 10 = R$ 630,00 (210 apostas simples).
 export const PRECO_DUPLA = { 6: 3.0, 8: 84.0, 10: 630.0 };
 // Divisao do modo misto da Dupla (em centavos). Devolve as partes espalhadas (na ordem em que
-// aparecem no resultado) e nF = jogos de 6 do fechamento (30%).
-// base 6: 50% espalhado de 6 (recebe a sobra), 20% espalhado de 8.
-// base 8: 20% em jogos de 10 arredondando PARA CIMA (1,5 jogo -> 2) quando o orcamento cobre; a
-//   diferenca sai dos 50%. O que restar dos 50% vira jogos de 8 e o que nao fechar um de 8, jogos de 6.
-// O app repete esta conta (calcMisto) para mostrar a previa.
+// aparecem no resultado), o fechamento (nF jogos de dezF dezenas) e a ordem de corte do limite.
+// base 6: 50% espalhado de 6 (recebe a sobra), 20% espalhado de 8, 30% fechamento de 6.
+// base 8: 30% em jogos de 10; a fracao so arredonda para cima a partir de meio jogo (3,4 -> 3;
+//   3,5 -> 4). Sem nenhum jogo de 10 o misto 8 nao e possivel (n10 = 0: o servidor recusa e o app
+//   avisa). O resto vai meio a meio: espalhado de 8 e fechamento no padrao de 8; o que nao fechar um
+//   jogo de 8 vira espalhado de 6. O app repete esta conta (calcMisto) para mostrar a previa.
+const fmtReais = (x) => "R$ " + x.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 export function dividirMisto(vc, base = 6) {
   const P = (d) => Math.round(PRECO_DUPLA[d] * 100);
-  const nF = Math.floor(vc * 0.3 / P(6));
   if (base === 8) {
-    const livre = vc - nF * P(6);
-    const n10 = Math.min(Math.ceil(vc * 0.2 / P(10)), Math.floor(livre / P(10)));
-    let resto = livre - n10 * P(10);
-    const n8 = Math.floor(resto / P(8)); resto -= n8 * P(8);
-    const n6 = Math.floor(resto / P(6));
-    return { partes: [{ parte: 50, dezenas: 8, n: n8 }, { parte: 50, dezenas: 6, n: n6 }, { parte: 20, dezenas: 10, n: n10 }], nF };
+    const x = vc * 0.3 / P(10);
+    const n10 = Math.min(Math.floor(x) + (x - Math.floor(x) >= 0.5 ? 1 : 0), Math.floor(vc / P(10)));
+    const resto = vc - n10 * P(10), metade = Math.floor(resto / 2);
+    const nF = Math.floor((resto - metade) / P(8));
+    let sobra = resto - nF * P(8);
+    const n8 = Math.floor(sobra / P(8)); sobra -= n8 * P(8);
+    const n6 = Math.floor(sobra / P(6));
+    const partes = [{ nome: "espalhado", dezenas: 8, n: n8 }, { nome: "espalhado (sobra)", dezenas: 6, n: n6 }, { nome: "30% em 10 dezenas", dezenas: 10, n: n10 }];
+    return { partes, nF, dezF: 8, n10, corte: [partes[1], "F", partes[0], partes[2]] };
   }
-  const n8 = Math.floor(vc * 0.2 / P(8));
+  const nF = Math.floor(vc * 0.3 / P(6)), n8 = Math.floor(vc * 0.2 / P(8));
   const n6 = Math.floor((vc - n8 * P(8) - nF * P(6)) / P(6));
-  return { partes: [{ parte: 50, dezenas: 6, n: n6 }, { parte: 20, dezenas: 8, n: n8 }], nF };
+  const partes = [{ nome: "50% espalhado", dezenas: 6, n: n6 }, { nome: "20% espalhado", dezenas: 8, n: n8 }];
+  return { partes, nF, dezF: 6, corte: [partes[0], "F", partes[1]] };
 }
-// Corta ate MAX jogos no total: primeiro os jogos de 6 dos 50%, depois o fechamento, depois o resto.
+// Corta ate `max` jogos no total, na ordem d.corte ("F" = fechamento).
 export function limitarMisto(d, max) {
-  const ordem = [...d.partes.filter((x) => x.parte === 50).sort((a, b) => a.dezenas - b.dezenas), "F", ...d.partes.filter((x) => x.parte !== 50)];
   const soma = () => d.nF + d.partes.reduce((t, x) => t + x.n, 0);
-  for (const o of ordem) while (soma() > max && (o === "F" ? d.nF : o.n) > 0) { if (o === "F") d.nF -= 1; else o.n -= 1; }
+  for (const o of d.corte) while (soma() > max && (o === "F" ? d.nF : o.n) > 0) { if (o === "F") d.nF -= 1; else o.n -= 1; }
   return d;
 }
 // Mega-Sena: 6 = R$ 6,00 · 7 = R$ 42,00 (7 apostas simples) · 8 = R$ 168,00 (28 apostas simples).
@@ -213,33 +217,37 @@ export async function executar(acao, p, dados, perfil, consumir) {
       const base = p.base === undefined ? 6 : Math.floor(Number(p.base));
       if (base !== 6 && base !== 8) throw erro(400, "Base invalida (6 ou 8 dezenas).");
       const div = limitarMisto(dividirMisto(vc, base), MAX_JOGOS);
+      if (base === 8 && !div.n10) throw erro(400, `Com ${fmtReais(vc / 100)} nao e possivel fazer o Misto 8: os 30% nao chegam a meio jogo de 10 dezenas (R$ 630,00). Valor minimo: R$ 1.050,00.`);
       const todos = []; for (let i = 0; i < dupla.d1.length; i++) { todos.push(dupla.d1[i]); if (dupla.d2[i]) todos.push(dupla.d2[i]); }
       const pad = analisarPadrao(dupla.d1, dupla.d2);
       const jaSorteados = new Set(todos.map((s) => [...s].sort((a, b) => a - b).join(",")));
       const grupo = montarGrupo(50, 30, notasDezenas(todos, 50));
-      const fech = div.nF ? fechamentoGrupo(grupo, "3-3", div.nF, { filtro: pad.filtro, estrito: true, jaSorteados, total: 50 }) : { jogos: [], cobertura: 0 };
-      // gera do fechamento para tras (20% antes dos 50%), cada parte levando as anteriores em conta
+      // jogo de 8 "no padrao": pelo menos metade das suas 28 apostas de 6 estao no padrao
+      const filtroF = div.dezF === 6 ? pad.filtro : (j) => { let ok = 0; for (const c of combinar6(j)) if (pad.filtro(c)) ok++; return ok >= 14; };
+      const fech = div.nF ? fechamentoGrupo(grupo, "3-3", div.nF, { filtro: filtroF, estrito: true, jaSorteados, total: 50, dezenas: div.dezF }) : { jogos: [], cobertura: 0 };
+      // gera do fechamento para tras, cada parte levando as anteriores em conta (nao repetir dezenas)
       let anteriores = [...fech.jogos];
       for (const x of [...div.partes].reverse()) {
         x.jogos = x.n ? gerarEspalhado(cfgDupla(todos, x.dezenas), x.n, anteriores) : [];
         anteriores = [...anteriores, ...x.jogos];
       }
-      const lista = div.partes.map((x) => ({ parte: x.parte, dezenas: x.dezenas, jogos: x.jogos.length, custo: x.jogos.length * PRECO_DUPLA[x.dezenas] }));
-      const custo = lista.reduce((t, x) => t + x.custo, 0) + fech.jogos.length * PRECO_DUPLA[6];
+      const lista = div.partes.map((x) => ({ nome: x.nome, dezenas: x.dezenas, jogos: x.jogos.length, custo: x.jogos.length * PRECO_DUPLA[x.dezenas] }));
+      const custoF = fech.jogos.length * PRECO_DUPLA[div.dezF];
+      const custo = lista.reduce((t, x) => t + x.custo, 0) + custoF;
       const padrao = { concursos: pad.concursos, sorteios: pad.sorteios, caracteristicas: pad.caracteristicas, combinado: pad.combinado, backtest: pad.backtest };
       const todosJogos = [...div.partes.flatMap((x) => x.jogos), ...fech.jogos];
       const desc = lista.filter((x) => x.jogos).map((x) => `${x.jogos} de ${x.dezenas}`).join(" + ");
-      const p50 = lista[0], p20 = lista.find((x) => x.parte === 20);
+      const p50 = lista[0], p20 = lista[1];
       return {
         combos: todosJogos, lot: "dupla", concurso: dupla.ultimo + 1, restantes,
-        tipo: `Dupla misto${base === 8 ? " 8" : ""} ` + lista.map((x) => `${x.jogos}x${x.dezenas}`).join(" + ") + ` + ${fech.jogos.length} fech`,
-        titulo: `Misto${base === 8 ? " 8" : ""} — ${desc ? desc + " + " : ""}${fech.jogos.length} do fechamento — total R$ ${custo.toFixed(2).replace(".", ",")}`,
+        tipo: `Dupla misto${base === 8 ? " 8" : ""} ` + lista.map((x) => `${x.jogos}x${x.dezenas}`).join(" + ") + ` + ${fech.jogos.length}x${div.dezF} fech`,
+        titulo: `Misto${base === 8 ? " 8" : ""} — ${desc ? desc + " + " : ""}${fech.jogos.length} de ${div.dezF} do fechamento — total R$ ${custo.toFixed(2).replace(".", ",")}`,
         partes: {
           lista,
           // seis/oito: formato antigo (versoes anteriores do app)
           seis: { jogos: p50.jogos, custo: p50.custo, dezenas: p50.dezenas },
           oito: { jogos: p20.jogos, custo: p20.custo, dezenas: p20.dezenas },
-          fechamento: { jogos: fech.jogos.length, custo: fech.jogos.length * PRECO_DUPLA[6], grupo, cobertura: fech.cobertura, noPadrao: fech.jogos.filter(pad.filtro).length },
+          fechamento: { jogos: fech.jogos.length, dezenas: div.dezF, custo: custoF, grupo, cobertura: fech.cobertura, noPadrao: fech.jogos.filter(filtroF).length },
         },
         custo, padrao, chances: simularChances("dupla", todosJogos.flatMap((j) => (j.length === 6 ? [j] : [...combinar6(j)]))),
       };

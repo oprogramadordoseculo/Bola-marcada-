@@ -97,14 +97,17 @@ export function subgrupo(g, v, notas, total, usadas) {
 // Posicoes (0..5) de cada subconjunto de tamanho k de um jogo de 6 — calculadas uma vez.
 const POS = {}; for (let k = 1; k <= K; k++) POS[k] = Array.from(subconj([0, 1, 2, 3, 4, 5], k), (x) => x.slice());
 const marca = new Uint8Array(64);
+// Posicoes dos k-subconjuntos de um bloco de n dezenas (n = 6 no fechamento comum, 8 no misto 8)
+const POS_N = { 6: POS };
+const posDe = (n, k) => ((POS_N[n] ||= {})[k] ||= Array.from(subconj([...Array(n).keys()], k), (x) => x.slice()));
 function alvosCobertos(bloco, v, t, m, fn) {
   // bloco: indices 0..v-1 em ordem crescente. Chama fn(rank) para cada m-subconjunto do grupo
   // que tem >= t dezenas dentro do bloco (rank = posicao na ordem colex, sem montar arrays).
-  for (const pos of POS[m]) { let r = 0; for (let i = 0; i < m; i++) r += BIN[bloco[pos[i]]][i + 1]; fn(r); }
+  for (const pos of posDe(bloco.length, m)) { let r = 0; for (let i = 0; i < m; i++) r += BIN[bloco[pos[i]]][i + 1]; fn(r); }
   if (m === t) return;
   // m = t + 1: t dezenas do bloco + 1 dezena de fora do bloco
   for (const b of bloco) marca[b] = 1;
-  for (const pos of POS[t]) {
+  for (const pos of posDe(bloco.length, t)) {
     for (let x = 0; x < v; x++) {
       if (marca[x]) continue;
       let r = 0, idx = 1, foi = false;
@@ -121,14 +124,15 @@ export function fechamentoGrupo(grupo, garantia, maxJogos, extras = {}) {
   const totalAlvos = BIN[v][m], cob = new Uint8Array(totalAlvos);
   let cobertos = 0;
   const jaSorteados = extras.jaSorteados || new Set(), filtro = extras.filtro || (() => true), totalVolante = extras.total || 60;
+  const k = extras.dezenas || K;   // dezenas por jogo (6; o misto 8 usa 8)
   // Array.from copia cada subconjunto na hora (o gerador reaproveita o mesmo array)
-  const todosBlocos = BIN[v][K] <= 1000 ? Array.from(subconj([...Array(v).keys()], K), (b) => b.slice()) : null;
+  const todosBlocos = BIN[v][k] <= 1000 ? Array.from(subconj([...Array(v).keys()], k), (b) => b.slice()) : null;
   const custo = m === t ? 1 : 25;   // "t se t+1 cairem" enumera ~25x mais cenarios por jogo
   const amostra = Math.max(40, Math.min(400, Math.floor(40000 / custo / Math.max(1, maxJogos))));
   const jogos = [], usados = new Set();
   const ganho = (b) => { let g = 0; alvosCobertos(b, v, t, m, (r) => { if (!cob[r]) g++; }); return g; };
   while (jogos.length < maxJogos && cobertos < totalAlvos) {
-    const cands = todosBlocos || Array.from({ length: amostra }, () => embaralha([...Array(v).keys()]).slice(0, K).sort((a, b) => a - b));
+    const cands = todosBlocos || Array.from({ length: amostra }, () => embaralha([...Array(v).keys()]).slice(0, k).sort((a, b) => a - b));
     // estrito: so aceita jogos que passam no filtro (ex.: "no padrao"); se nenhum passar, libera
     const escolher = (soFiltro) => {
       let melhor = null, nota = -Infinity;
