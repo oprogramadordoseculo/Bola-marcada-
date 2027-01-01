@@ -243,9 +243,11 @@ function criarRotaCaixa(buscar) {
     consultas.push(agora);
     const d = await buscar(m[1], m[2]);
     // devolve so o necessario (mesmos nomes de campo da Caixa)
-    const dados = { numero: d.numero, dataApuracao: d.dataApuracao, listaDezenas: d.listaDezenas, listaDezenasSegundoSorteio: d.listaDezenasSegundoSorteio || null, fonte: "Caixa (via servidor 15 Pontos)" };
+    const dados = { numero: d.numero, dataApuracao: d.dataApuracao, listaDezenas: d.listaDezenas, listaDezenasSegundoSorteio: d.listaDezenasSegundoSorteio || null,
+      listaRateioPremio: (d.listaRateioPremio || []).map((r) => ({ descricaoFaixa: r.descricaoFaixa, faixa: r.faixa, numeroDeGanhadores: r.numeroDeGanhadores, valorPremio: r.valorPremio })),
+      fonte: "Caixa (via servidor 15 Pontos)" };
     if (memoria.size > 500) memoria.clear();
-    memoria.set(chave, { em: agora, dados });
+    if (dados.listaRateioPremio.length || !m[2]) memoria.set(chave, { em: agora, dados }); // sem rateio ainda: nao guarda por 1 dia
     return dados;
   };
 }

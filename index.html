@@ -466,6 +466,9 @@ const DIAS_PREM=30;
 const APIS=["https://bola-marcada-602280243063.southamerica-east1.run.app","https://bola-marcada.onrender.com"];
 // Resultados ficam neste mesmo site (pasta data/), atualizados todo dia pelo GitHub Actions.
 const DADOS={lf:"./data/lotofacil.json",mega:"./data/megasena.json",dupla:"./data/duplasena.json"};
+// Valor pago por faixa em cada concurso (rateio oficial da Caixa), guardado pelo mesmo atualizador.
+const PREMIOS={lf:"./data/premios_lotofacil.json",mega:"./data/premios_megasena.json",dupla:"./data/premios_duplasena.json"};
+const PRECO_SIMPLES={lf:PLF,mega:PMEGA,dupla:PDUPLA};
 
 // CONJUNTOS LF
 const MOL=new Set([1,2,3,4,5,6,10,11,15,16,20,21,22,23,24,25]);
@@ -1189,7 +1192,7 @@ const CONF_LOT={
   mega:{nome:"Mega-Sena",sorteio:6,premios:[4,5,6],nomes:{4:"quadra",5:"quina",6:"sena"}},
   dupla:{nome:"Dupla Sena",sorteio:6,premios:[3,4,5,6],nomes:{3:"terno",4:"quadra",5:"quina",6:"sena"}},
 };
-const _resCache={};
+const _resCache={},_premCache={};
 async function resultados(lot){
   if(!_resCache[lot])_resCache[lot]=await fetchJ(DADOS[lot]);
   return _resCache[lot];
@@ -1225,19 +1228,46 @@ window.conferirGrp=async()=>{
     const dez=res[String(conc)].map(Number);
     const sorteios=lot==="dupla"?[dez.slice(0,6),dez.slice(6,12)]:[dez];
     const base=lot==="lf"?15:6,fmt=a=>a.map(n=>String(n).padStart(2,"0")).join(" ");
-    const tot={};let melhor=0;const grava=[];
+    // valores pagos neste concurso (se o rateio ja foi divulgado)
+    let rateio=null;
+    try{if(!_premCache[lot])_premCache[lot]=await fetchJ(PREMIOS[lot]);rateio=_premCache[lot][String(conc)]||null;}catch(e){console.warn("premios",e);}
+    // valor 0 = faixa sem ganhadores na Caixa (ex.: sena acumulada): o valor real nao aparece na tabela
+    const valorDe=(j,k)=>rateio&&rateio[j]&&Number(rateio[j][k])>0?Number(rateio[j][k]):null;
+    const nS=sorteios.length,tot=sorteios.map(()=>({})),dist=sorteios.map(()=>({}));
+    let melhor=0,totalR=0,semValor=false,custo=0,premiados=0;const grava=[];
     const linhas=g.map((r,i)=>{
       const ns=numsDe(r),porSorteio=sorteios.map(s=>{const set=new Set(s);const h=ns.filter(n=>set.has(n)).length;return{h,set,p:premiosEquiv(ns.length,h,base,L.premios)};});
-      porSorteio.forEach(x=>{for(const k in x.p)tot[k]=(tot[k]||0)+x.p[k];});
+      custo+=PRECO_SIMPLES[lot]*comb(ns.length,base);
+      let vJogo=0;
+      porSorteio.forEach((x,j)=>{dist[j][x.h]=(dist[j][x.h]||0)+1;for(const k in x.p){tot[j][k]=(tot[j][k]||0)+x.p[k];const v=valorDe(j,k);if(v==null)semValor=true;else vJogo+=v*x.p[k];}});
+      totalR+=vJogo;if(porSorteio.some(x=>Object.keys(x.p).length))premiados++;
       const hMax=Math.max(...porSorteio.map(x=>x.h));melhor=Math.max(melhor,hMax);
       const destaque=ns.map(n=>porSorteio.some(x=>x.set.has(n))?`<b style="color:var(--ouro2)">${String(n).padStart(2,"0")}</b>`:String(n).padStart(2,"0")).join(" ");
-      const det=porSorteio.map((x,j)=>`${sorteios.length>1?(j+1)+"º sorteio: ":""}${x.h} acerto(s)${textoPremios(x.p,L.nomes)?" — <b>"+textoPremios(x.p,L.nomes)+"</b>":""}`).join(" · ");
+      const det=porSorteio.map((x,j)=>`${nS>1?(j+1)+"º sorteio: ":""}${x.h} acerto(s)${textoPremios(x.p,L.nomes)?" — <b>"+textoPremios(x.p,L.nomes)+"</b>":""}`).join(" · ");
       if(oficial&&r.id)grava.push({id:r.id,pontos:hMax,...(lot==="dupla"?{pontos1:porSorteio[0].h,pontos2:porSorteio[1].h}:{}),resultado:fmt(dez)});
-      return`<div class="crow"><div class="cnums">${String(i+1).padStart(2,"0")}: ${destaque}</div><div class="cpts">${det}</div></div>`;
+      return`<div class="crow"><div class="cnums">${String(i+1).padStart(2,"0")}: ${destaque}</div><div class="cpts">${det}${vJogo>0?` · <b style="color:var(--ouro2)">${fmtR(vJogo)}</b>`:""}</div></div>`;
     }).join("");
-    const resumoPremios=textoPremios(tot,L.nomes);
+    const rotulo=j=>nS>1?(j+1)+"º sorteio":"Resultado";
+    // todos os acertos: quantos jogos fizeram cada numero de acertos
+    const blocoDist=sorteios.map((s,j)=>{const ks=Object.keys(dist[j]).map(Number).sort((a,b)=>b-a);
+      return`<b>${rotulo(j)}:</b> `+ks.map(k=>`${k} acerto(s) em ${dist[j][k]} jogo(s)`).join(" · ");}).join("<br>");
+    // premios com valor de cada faixa
+    const blocoPrem=sorteios.map((s,j)=>{const ks=Object.keys(tot[j]).map(Number).sort((a,b)=>b-a);if(!ks.length)return`${rotulo(j)}: nenhum premio`;
+      return`${rotulo(j)}: `+ks.map(k=>{const c=tot[j][k],v=valorDe(j,k),nm=L.nomes[k],txt=/pontos$/.test(nm)?`${c}x ${nm}`:`${c} ${nm}${c>1?"s":""}`;
+        return v==null?`<b>${txt}</b> (valor nao informado pela Caixa — confira na loterica)`:`<b>${txt}</b> × ${fmtR(v)} = <b>${fmtR(c*v)}</b>`;}).join(" · ");}).join("<br>");
+    const temPremio=tot.some(t=>Object.keys(t).length);
+    const saldo=totalR-custo;
+    const blocoTotal=temPremio
+      ?`<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.15);font-size:14px">Total em premios: <b>${fmtR(totalR)}</b>${semValor?" + faixa(s) sem valor informado":""} (${premiados} jogo(s) premiado(s))</div>`
+      :`<div style="margin-top:6px">Nenhum jogo premiado.</div>`;
+    const blocoCusto=`<div style="color:var(--cinza4)">Custo das apostas: ${fmtR(custo)} · saldo: <b style="color:${saldo>=0?"#5fd47a":"#ff8a80"}">${saldo>=0?"+":"-"}${fmtR(Math.abs(saldo))}</b></div>`;
     const lista=_id("mg-lista");if(lista)lista.style.display="none"; // a conferencia mostra os mesmos jogos, com os acertos
-    el.innerHTML=`<div class="aviso ao" style="margin-top:0;font-size:12px;line-height:1.5"><b>${L.nome} — concurso ${conc}</b>${oficial?"":" (ultimo resultado)"}<br>${sorteios.map((s,j)=>(sorteios.length>1?(j+1)+"º sorteio: ":"Resultado: ")+fmt(s)).join("<br>")}${aviso}<br>Melhor jogo: <b>${melhor} acerto(s)</b> · ${resumoPremios?"Premios: <b>"+resumoPremios+"</b>":"nenhum premio"}</div>${linhas}`;
+    el.innerHTML=`<div class="aviso ao" style="margin-top:0;font-size:12px;line-height:1.6"><b>${L.nome} — concurso ${conc}</b>${oficial?"":" (ultimo resultado)"}<br>${sorteios.map((s,j)=>rotulo(j)+": "+fmt(s)).join("<br>")}${aviso}`+
+      `<div style="margin-top:6px">Melhor jogo: <b>${melhor} acerto(s)</b></div>`+
+      `<div style="margin-top:6px"><u>Todos os acertos</u><br>${blocoDist}</div>`+
+      `<div style="margin-top:6px"><u>Premios</u><br>${blocoPrem}</div>`+blocoTotal+blocoCusto+
+      (rateio?"":`<div style="color:var(--cinza4);margin-top:4px">A Caixa ainda nao divulgou os valores deste concurso; confira de novo mais tarde.</div>`)+
+      `</div>${linhas}`;
     if(grava.length&&u){
       try{for(let i=0;i<grava.length;i+=450){const b=writeBatch(db);grava.slice(i,i+450).forEach(({id,...d})=>b.set(doc(db,"combinacoes",u.uid,"jogos",id),d,{merge:true}));await b.commit();}
         g.forEach(r=>{const x=grava.find(y=>y.id===r.id);if(x)Object.assign(r,x);});}

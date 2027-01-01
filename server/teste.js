@@ -24,7 +24,8 @@ const handler = criarHandler({
   dados: async () => dados,
   // Caixa falsa: conta as consultas para testar a memoria
   buscarCaixa: async (jogo, n) => { caixaChamadas.push(jogo + "/" + (n || "ultimo")); if (n === "99999") { const e = new Error("Caixa respondeu 404"); e.status = 502; throw e; }
-    return { numero: Number(n || 3867), dataApuracao: "30/12/2026", listaDezenas: ["01", "02", "03", "04", "05", "06"], listaDezenasSegundoSorteio: jogo === "duplasena" ? ["07", "08", "09", "10", "11", "12"] : null, extra: "nao deve vazar" }; },
+    return { numero: Number(n || 3867), dataApuracao: "30/12/2026", listaDezenas: ["01", "02", "03", "04", "05", "06"], listaDezenasSegundoSorteio: jogo === "duplasena" ? ["07", "08", "09", "10", "11", "12"] : null, extra: "nao deve vazar",
+      listaRateioPremio: n === "3049" ? [] : [{ descricaoFaixa: "4 acertos", faixa: 3, numeroDeGanhadores: 10, valorPremio: 103.41, lixo: 1 }] }; },
 });
 const caixaChamadas = [];
 const srv = http.createServer(handler); await new Promise((r) => srv.listen(0, r));
@@ -185,6 +186,9 @@ await t("rota /caixa: lista fechada, memoria e campos minimos", async () => {
   let r = await get("/caixa/lotofacil"); assert.equal(r.st, 200); assert.equal(r.j.numero, 3867); assert.equal(r.j.extra, undefined, "so campos necessarios");
   await get("/caixa/lotofacil"); assert.equal(caixaChamadas.filter((c) => c === "lotofacil/ultimo").length, 1, "2a consulta vem da memoria");
   r = await get("/caixa/duplasena/3050"); assert.equal(r.j.numero, 3050); assert.equal(r.j.listaDezenasSegundoSorteio.length, 6);
+  assert.equal(r.j.listaRateioPremio[0].valorPremio, 103.41, "rateio repassado"); assert.equal(r.j.listaRateioPremio[0].lixo, undefined);
+  await get("/caixa/duplasena/3050"); assert.equal(caixaChamadas.filter((c) => c === "duplasena/3050").length, 1, "concurso com rateio fica na memoria");
+  await get("/caixa/duplasena/3049"); await get("/caixa/duplasena/3049"); assert.equal(caixaChamadas.filter((c) => c === "duplasena/3049").length, 2, "sem rateio ainda: nao guarda");
   assert.equal((await get("/caixa/quina")).st, 404, "loteria fora da lista");
   assert.equal((await get("/caixa/lotofacil/abc")).st, 404);
   assert.equal((await get("/caixa/../segredo")).st, 404);

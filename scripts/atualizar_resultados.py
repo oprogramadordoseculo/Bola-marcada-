@@ -87,7 +87,7 @@ def buscar(jogo, numero=None):
                 raise ValueError(f"pediu {numero}, veio {num}")
             if not valido(jogo, ds):
                 raise ValueError(f"dezenas invalidas: {ds}")
-            return num, ds, nome
+            return num, ds, nome, d
         except Exception as e:  # noqa: BLE001
             _fora.add(nome)
             erros.append(f"{nome}: {e}")
@@ -102,7 +102,7 @@ def atualizar(jogo, qtd):
         with open(caminho, encoding="utf-8") as f:
             dados = json.load(f)
     ultimo_local = max(map(int, dados), default=0)
-    ultimo, ds_ult, fonte = buscar(jogo)
+    ultimo, ds_ult, fonte, d_ult = buscar(jogo)
     fontes = {fonte}
     novos = 0
     try:
@@ -110,7 +110,7 @@ def atualizar(jogo, qtd):
             if n == ultimo:
                 ds = ds_ult
             else:
-                _, ds, f = buscar(jogo, n)
+                _, ds, f, _ = buscar(jogo, n)
                 fontes.add(f)
                 time.sleep(0.25)
             dados[str(n)] = ds
@@ -118,7 +118,57 @@ def atualizar(jogo, qtd):
     finally:  # salva o que conseguiu, mesmo se cair no meio
         _salvar(caminho, dados)
     print(f"{jogo}: {novos} novo(s), último concurso {ultimo}, total {len(dados)} (fonte: {', '.join(sorted(fontes))})")
+    try:
+        atualizar_premios(jogo, ultimo, d_ult)
+    except Exception as e:  # noqa: BLE001 — premios sao extras; nao derrubam os resultados
+        print(f"  aviso: premios de {jogo} nao atualizados ({e})", file=sys.stderr)
     return novos
+
+
+PREMIOS_RECENTES = int(os.environ.get("PREMIOS_RECENTES", "10"))  # concursos recentes sem premio que tenta completar
+
+
+def premios(jogo, d):
+    """Valor do premio por acertos, no formato [{"6": valor, "5": valor, ...}] (Dupla: 1 dict por sorteio).
+    Devolve None se a fonte ainda nao divulgou o rateio."""
+    lista = d.get("listaRateioPremio") or d.get("premiacoes") or []
+    if not lista:
+        return None
+    por = 2 if jogo == "duplasena" else 1
+    out = [{} for _ in range(por)]
+    for r in sorted(lista, key=lambda x: int(x.get("faixa") or 0)):
+        desc = str(r.get("descricaoFaixa") or r.get("descricao") or "")
+        num = "".join(ch for ch in desc.split(" ")[0] if ch.isdigit())
+        if not num:
+            continue
+        i = 0
+        if por == 2:
+            i = 1 if int(r.get("faixa") or 0) > 4 else 0  # Caixa: faixas 1-4 = 1o sorteio, 5-8 = 2o
+        out[i][num] = round(float(r.get("valorPremio") or 0), 2)
+    return out if all(out) else None
+
+
+def atualizar_premios(jogo, ultimo, d_ult):
+    caminho = os.path.join(PASTA, f"premios_{jogo}.json")
+    dados = {}
+    if os.path.exists(caminho):
+        with open(caminho, encoding="utf-8") as f:
+            dados = json.load(f)
+    novos = 0
+    try:
+        for n in range(ultimo, max(0, ultimo - PREMIOS_RECENTES), -1):
+            if str(n) in dados:
+                continue
+            d = d_ult if n == ultimo else buscar(jogo, n)[3]
+            p = premios(jogo, d)
+            if p:
+                dados[str(n)] = p
+                novos += 1
+            if n != ultimo:
+                time.sleep(0.25)
+    finally:
+        _salvar(caminho, dados)
+    print(f"  premios de {jogo}: {novos} novo(s), total {len(dados)}")
 
 
 def _salvar(caminho, dados):
