@@ -178,6 +178,18 @@ await t("dupla misto: divisao 50/20/30, jogos de 6 e 8, fechamento no padrao", a
     assert.ok(r.combos.slice(n6 + n8).every((c) => c.every((x) => P.fechamento.grupo.includes(x))), "fechamento dentro do grupo de 30");
     assert.equal(r.padrao.caracteristicas.length, 9); assert.ok(r.padrao.backtest.noPadraoRecentes > 0);
   }
+  // Misto 8: os 50% tambem em jogos de 8 (bem menos volantes)
+  for (const [valor, n6, n8, nF] of [[100, 0, 0, 33], [420, 2, 1, 56], [1000, 6, 2, 109], [1500, 9, 3, 164]]) {
+    const r = await executar("duplaMisto", { valor, base: 8 }, dados, perfis.prem, null);
+    const P = r.partes;
+    assert.deepEqual([P.seis.jogos, P.oito.jogos, P.fechamento.jogos], [n6, n8, nF], `misto 8 de R$ ${valor}`);
+    assert.equal(P.seis.dezenas, 8);
+    assert.ok(r.custo <= valor && valor - r.custo < 3, "gasta o orcamento (sobra < R$ 3)");
+    assert.ok(r.combos.slice(0, n6 + n8).every((c) => c.length === 8) && r.combos.slice(n6 + n8).every((c) => c.length === 6), "ordem e tamanhos");
+    assert.equal(new Set(r.combos.map((c) => c.join(","))).size, r.combos.length, "sem jogos repetidos");
+    assert.equal(P.fechamento.noPadrao, nF);
+  }
+  assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 100, base: 10 })).st, 400, "base so 6 ou 8");
   assert.equal((await gerar("gratis", { acao: "duplaMisto", valor: 100 })).st, 403, "Premium");
   assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 2 })).st, 400, "abaixo de R$ 3");
 });

@@ -874,7 +874,7 @@ window.abrirOrc=t=>{
   _id("m-orc").classList.add("aberto");
 };
 // ── FECHAMENTO COM FAVORITAS (Mega/Dupla, por orcamento) ──
-let _modoOrc="esp",_fechR=null,_fechV=0;
+let _modoOrc="esp",_baseMisto=6,_fechR=null,_fechV=0;
 const GRUPO_FAV={mega:35,dupla:30};
 const GAR_FAV={
   mega:{"5-5":"Quina se 5 cairem no grupo","4-4":"Quadra se 4 cairem no grupo","4-5":"Quadra se 5 cairem no grupo"},
@@ -884,52 +884,59 @@ const NOME_PREMIO={3:"terno",4:"quadra",5:"quina",6:"sena"};
 const numsOrc=()=>orcTipo!=="lf"&&(_modoOrc==="fech"||_modoOrc==="misto")?6:_nums;
 // Dupla "misto": mesma divisao que o servidor faz (em centavos). 20% em jogos de 8 (R$ 84 cada),
 // 30% no fechamento "no padrao" (jogos de 6) e o resto em espalhado de 6.
-function calcMisto(v){
+// Misto 8 (base 8): os 50% tambem viram jogos de 8; a sobra compra mais jogos de 8 e o resto vai
+// para o fechamento (servidor: dividirMisto).
+function calcMisto(v,base=_baseMisto){
   const vc=Math.round(v*100),P6=Math.round(TAB_DUPLA[6]*100),P8=Math.round(TAB_DUPLA[8]*100);
-  let n8=Math.floor(vc*0.2/P8),nF=Math.floor(vc*0.3/P6),n6=Math.floor((vc-n8*P8-nF*P6)/P6);
+  let n8=Math.floor(vc*0.2/P8),nF=Math.floor(vc*0.3/P6),n6;
+  if(base===8){n6=Math.floor(vc*0.5/P8);let r=vc-(n6+n8)*P8-nF*P6;n6+=Math.floor(r/P8);r%=P8;nF+=Math.floor(r/P6);}
+  else n6=Math.floor((vc-n8*P8-nF*P6)/P6);
   while(n6+n8+nF>MAX_JOGOS_ORC){if(n6>0)n6-=1;else if(nF>0)nF-=1;else n8-=1;}
-  const total=(n6+nF)*TAB_DUPLA[6]+n8*TAB_DUPLA[8];
-  return{n6,n8,nF,total,sobra:v-total};
+  const total=n6*TAB_DUPLA[base]+nF*TAB_DUPLA[6]+n8*TAB_DUPLA[8];
+  return{n6,n8,nF,total,sobra:v-total,base};
 }
 function textoMisto(v){
   const m=calcMisto(v);
   if(m.n6+m.n8+m.nF<=0)return`Orcamento insuficiente. Valor minimo: ${fmtR(TAB_DUPLA[6])}.`;
-  return `50% espalhado: ${m.n6} jogo(s) de 6 · 20% espalhado: ${m.n8} jogo(s) de 8`+(m.n8?"":" (os 20% nao chegam a R$ 84, valor de 1 jogo de 8; foram para os jogos de 6)")+` · 30% fechamento no padrao: ${m.nF} jogo(s) de 6. Total: ${fmtR(m.total)} · sobra ${fmtR(m.sobra)}.`;
+  const fim=` · 30% fechamento no padrao: ${m.nF} jogo(s) de 6. Total: ${m.n6+m.n8+m.nF} volantes, ${fmtR(m.total)} · sobra ${fmtR(m.sobra)}.`;
+  if(m.base===8)return `50% espalhado: ${m.n6} jogo(s) de 8 · 20% espalhado: ${m.n8} jogo(s) de 8`+(m.n6+m.n8?"":" (nao chega a R$ 84, valor de 1 jogo de 8; foi para o fechamento)")+fim;
+  return `50% espalhado: ${m.n6} jogo(s) de 6 · 20% espalhado: ${m.n8} jogo(s) de 8`+(m.n8?"":" (os 20% nao chegam a R$ 84, valor de 1 jogo de 8; foram para os jogos de 6)")+fim;
 }
 const pct=x=>x>=0.1?(100*x).toFixed(1).replace(".",",")+"%":x>=0.001?(100*x).toFixed(2).replace(".",",")+"%":(100*x).toFixed(3).replace(".",",")+"%";
 function botaoModo(m,txt,ativo){return `<button onclick="selModo('${m}',this)" style="flex:1;padding:8px;border-radius:8px;background:${ativo?"var(--verde2)":"var(--cinza2)"};color:${ativo?"#fff":"var(--cinza4)"};font-weight:700;font-size:12px">${txt}</button>`;}
 function montarModo(t){
-  _modoOrc="esp";
+  _modoOrc="esp";_baseMisto=6;
   const el=_id("m-orc-modo");
   _id("m-orc-ex").style.display="block";
   if(!GRUPO_FAV[t]){el.innerHTML="";return;}
   const ops=Object.entries(GAR_FAV[t]).map(([k,d])=>`<option value="${k}">${d}</option>`).join("");
-  el.innerHTML=`<div class="ilabel">Como montar os jogos</div><div style="display:flex;gap:8px;margin-bottom:10px">${botaoModo("esp","Espalhado",true)}${botaoModo("fech","Fechamento com "+GRUPO_FAV[t]+" favoritas",false)}${t==="dupla"?botaoModo("misto","Misto 50/20/30",false):""}</div>
-  ${t==="dupla"?`<div id="m-orc-misto" style="display:none;font-size:11px;color:var(--cinza4);margin:-4px 0 10px">Divide o orcamento em 3 partes: <b>50%</b> em jogos espalhados de 6 dezenas, <b>20%</b> em jogos espalhados de 8 dezenas e <b>30%</b> num fechamento (terno se 3 cairem num grupo de 30 favoritas) usando so jogos <b>no padrao</b> dos ultimos 300 concursos (pares, soma, quadrantes, repetidas, finais...). As tres partes se levam em conta para nao repetir dezenas. Funcao Premium.</div>`:""}
+  el.innerHTML=`<div class="ilabel">Como montar os jogos</div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${botaoModo("esp","Espalhado",true)}${botaoModo("fech","Fechamento com "+GRUPO_FAV[t]+" favoritas",false)}${t==="dupla"?botaoModo("misto","Misto 50/20/30",false)+botaoModo("misto8","Misto 8 dezenas",false):""}</div>
+  ${t==="dupla"?`<div id="m-orc-misto" style="display:none;font-size:11px;color:var(--cinza4);margin:-4px 0 10px">Divide o orcamento em 3 partes: <b>50%</b> em jogos espalhados de <b id="m-orc-mb">6</b> dezenas, <b>20%</b> em jogos espalhados de 8 dezenas e <b>30%</b> num fechamento (terno se 3 cairem num grupo de 30 favoritas) usando so jogos <b>no padrao</b> dos ultimos 300 concursos (pares, soma, quadrantes, repetidas, finais...). As tres partes se levam em conta para nao repetir dezenas.<span id="m-orc-m8" style="display:none"> No <b>Misto 8 dezenas</b> os 50% tambem sao jogos de 8: bem menos volantes para preencher (o que sobrar compra mais jogos de 8 e o resto vai para o fechamento).</span> Funcao Premium.</div>`:""}
   <div id="m-orc-gar" style="display:none"><div class="ilabel">Garantia desejada</div><select id="orc-gar" class="icampo" onchange="prevOrc()">${ops}</select>
   <div style="font-size:11px;color:var(--cinza4);margin:-4px 0 10px">Jogos de 6 dezenas. O orcamento e dividido em <b>3 grupos de ${GRUPO_FAV[t]} favoritas</b>, escolhidas pela frequencia e pelo atraso no historico, com pelo menos metade acima de 31 (foge das datas, para nao dividir premio). Depois voce escolhe: manter o grupo cheio ou diminuir o grupo para ter a garantia completa. Funcao Premium.</div></div>`;
   _id("m-orc-ex").style.display="block";
 }
 window.selModo=(m,btn)=>{
+  _baseMisto=m==="misto8"?8:6;if(m==="misto8")m="misto";
   _modoOrc=m;
   btn.parentNode.querySelectorAll("button").forEach(b=>{b.style.background=b===btn?"var(--verde2)":"var(--cinza2)";b.style.color=b===btn?"#fff":"var(--cinza4)";});
   _id("m-orc-gar").style.display=m==="fech"?"block":"none";
   _id("m-orc-ex").style.display=m==="esp"?"block":"none";
-  const mm=_id("m-orc-misto");if(mm)mm.style.display=m==="misto"?"block":"none";
+  const mm=_id("m-orc-misto");if(mm){mm.style.display=m==="misto"?"block":"none";_id("m-orc-mb").textContent=_baseMisto;_id("m-orc-m8").style.display=_baseMisto===8?"inline":"none";}
   prevOrc();
 };
 async function pedirMisto(v){
   if(_gerando){toast("Aguarde, gerando...");return;}
   _gerando=true;toast("Analisando o padrao e gerando as 3 partes...");
   try{
-    const r=await gerarServ("duplaMisto",{valor:v});
+    const r=await gerarServ("duplaMisto",{valor:v,base:_baseMisto});
     ultRes={tipo:r.tipo,combos:r.combos,lot:"dupla",concurso:r.concurso};
     showResDupla(r.combos,r.titulo+" · concurso "+r.concurso);
     const P=r.partes,pd=r.padrao,ch=r.chances;
     const faixa=(a,b)=>b<a?"(nenhum)":a===b?`Jogo ${a}`:`Jogos ${a} a ${b}`;
     const linhas=pd.caracteristicas.map(c=>`<tr><td style="text-align:left">${c.nome}</td><td>${c.de} a ${c.ate}</td><td>${pct(c.pctSorteios)}</td><td>${pct(c.pctAleatorio)}</td></tr>`).join("");
     const html=`<div class="aviso ao" style="margin-bottom:8px;font-size:11px;line-height:1.55">
-      <b>${faixa(1,P.seis.jogos)}</b>: espalhado de 6 dezenas (${fmtR(P.seis.custo)})<br>
+      <b>${faixa(1,P.seis.jogos)}</b>: espalhado de ${P.seis.dezenas||6} dezenas (${fmtR(P.seis.custo)})<br>
       <b>${faixa(P.seis.jogos+1,P.seis.jogos+P.oito.jogos)}</b>: espalhado de 8 dezenas (${fmtR(P.oito.custo)})${P.oito.jogos?"":" — os 20% nao chegaram a R$ 84"}<br>
       <b>${faixa(P.seis.jogos+P.oito.jogos+1,r.combos.length)}</b>: fechamento no padrao (${fmtR(P.fechamento.custo)}) — ${P.fechamento.noPadrao} de ${P.fechamento.jogos} no padrao; terno garantido em ${pct(P.fechamento.cobertura)} dos casos em que 3 cairem no grupo:<br>
       ${P.fechamento.grupo.map(n=>String(n).padStart(2,"0")).join(" ")}<br>
@@ -1016,7 +1023,7 @@ function prevOrc(){
   const p=_id("orc-prev");
   const tab=TAB_ORC[orcTipo];
   if(tab)_id("m-orc-av").style.display="none";
-  if(orcTipo==="dupla"&&_modoOrc==="misto"){p.textContent=isNaN(v)||v<=0?"Informe o valor para ver a divisao 50/20/30.":textoMisto(v);return;}
+  if(orcTipo==="dupla"&&_modoOrc==="misto"){p.textContent=isNaN(v)||v<=0?"Informe o valor para ver a divisao 50/20/30"+(_baseMisto===8?" (jogos de 8)":"")+".":textoMisto(v);return;}
   if(isNaN(v)||v<=0){p.textContent=tab?`Cada jogo de ${_nums} dezenas custa ${fmtR(tab[_nums])}.`:"";return;}
   let preco,qtd;
   if(orcTipo==="lf"){const m=comb(_nums,15);preco=PLF*m;qtd=Math.floor(v/preco);p.textContent=qtd>0?`Cabem ${qtd} jogo(s) de ${_nums} dezenas a R$ ${preco.toFixed(2)} cada`:`Orcamento insuficiente (jogo custa R$ ${preco.toFixed(2)})`;}
