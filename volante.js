@@ -142,6 +142,9 @@
     _jspdf = new Promise((ok, falha) => {
       const s = document.createElement("script");
       s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+      // SRI: o navegador so executa se o arquivo for exatamente este (protege contra CDN adulterada)
+      s.integrity = "sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk";
+      s.crossOrigin = "anonymous";
       s.onload = () => ok(window.jspdf); s.onerror = () => { _jspdf = null; falha(new Error("Nao foi possivel carregar o gerador de PDF. Verifique a internet.")); };
       document.head.appendChild(s);
     });

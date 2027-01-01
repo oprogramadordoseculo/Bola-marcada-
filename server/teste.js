@@ -212,6 +212,11 @@ await t("rota /caixa: lista fechada, memoria e campos minimos", async () => {
   assert.equal((await get("/caixa/../segredo")).st, 404);
   assert.equal((await get("/caixa/megasena/99999")).st, 502, "erro da Caixa vira 502");
 });
+await t("cabecalhos de seguranca (CSP) nas respostas", async () => {
+  const r = await fetch(base + "/saude");
+  assert.equal(r.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+});
 await t("acao desconhecida -> 400", async () => { assert.equal((await gerar("prem", { acao: "hack" })).st, 400); });
 await t("todas as opcoes de fechamento rodam", async () => { for (const op of FECH_OK) { const r = await executar("lfFech", { op }, dados, perfis.prem, null); assert.ok(r.combos.length >= 1, op); } });
 srv.close();

@@ -303,8 +303,10 @@ export function criarHandler(deps) {
       "Access-Control-Allow-Origin": origem, "Vary": "Origin",
       "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
     } : {};
-    const enviar = (st, obj) => { res.writeHead(st, { "Content-Type": "application/json; charset=utf-8", ...cors }); res.end(JSON.stringify(obj)); };
-    if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
+    // API so devolve JSON: CSP fecha tudo (nada executa nem e embutido em outro site)
+    const seg = { "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY" };
+    const enviar = (st, obj) => { res.writeHead(st, { "Content-Type": "application/json; charset=utf-8", ...seg, ...cors }); res.end(JSON.stringify(obj)); };
+    if (req.method === "OPTIONS") { res.writeHead(204, { ...seg, ...cors }); return res.end(); }
     const url = new URL(req.url, "http://x");
     if (req.method === "GET" && url.pathname === "/saude") return enviar(200, { ok: true });
     if (req.method === "GET" && url.pathname.startsWith("/caixa/")) {
