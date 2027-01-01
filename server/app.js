@@ -21,21 +21,19 @@ export const PRECO_DUPLA = { 6: 3.0, 8: 84.0, 10: 630.0 };
 // base 6: 50% espalhado de 6 (recebe a sobra), 20% espalhado de 8, 30% fechamento de 6.
 // base 8: 30% em jogos de 10; a fracao so arredonda para cima a partir de meio jogo (3,4 -> 3;
 //   3,5 -> 4). Sem nenhum jogo de 10 o misto 8 nao e possivel (n10 = 0: o servidor recusa e o app
-//   avisa). O resto vai meio a meio: espalhado de 8 e fechamento no padrao de 8; o que nao fechar um
-//   jogo de 8 vira espalhado de 6. O app repete esta conta (calcMisto) para mostrar a previa.
+//   avisa). O resto vira jogos de 8, meio a meio: espalhado de 8 e fechamento no padrao de 8 (o
+//   impar vai para o fechamento); menos de R$ 84 fica de sobra. O app repete esta conta (calcMisto) para mostrar a previa.
 const fmtReais = (x) => "R$ " + x.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 export function dividirMisto(vc, base = 6) {
   const P = (d) => Math.round(PRECO_DUPLA[d] * 100);
   if (base === 8) {
     const x = vc * 0.3 / P(10);
     const n10 = Math.min(Math.floor(x) + (x - Math.floor(x) >= 0.5 ? 1 : 0), Math.floor(vc / P(10)));
-    const resto = vc - n10 * P(10), metade = Math.floor(resto / 2);
-    const nF = Math.floor((resto - metade) / P(8));
-    let sobra = resto - nF * P(8);
-    const n8 = Math.floor(sobra / P(8)); sobra -= n8 * P(8);
-    const n6 = Math.floor(sobra / P(6));
-    const partes = [{ nome: "espalhado", dezenas: 8, n: n8 }, { nome: "espalhado (sobra)", dezenas: 6, n: n6 }, { nome: "30% em 10 dezenas", dezenas: 10, n: n10 }];
-    return { partes, nF, dezF: 8, n10, corte: [partes[1], "F", partes[0], partes[2]] };
+    // o resto vira jogos de 8: metade espalhado, metade fechamento (o jogo impar vai para o
+    // fechamento); o que nao chega a R$ 84 fica de sobra
+    const t8 = Math.floor((vc - n10 * P(10)) / P(8)), n8 = Math.floor(t8 / 2), nF = t8 - n8;
+    const partes = [{ nome: "espalhado", dezenas: 8, n: n8 }, { nome: "30% em 10 dezenas", dezenas: 10, n: n10 }];
+    return { partes, nF, dezF: 8, n10, corte: ["F", partes[0], partes[1]] };
   }
   const nF = Math.floor(vc * 0.3 / P(6)), n8 = Math.floor(vc * 0.2 / P(8));
   const n6 = Math.floor((vc - n8 * P(8) - nF * P(6)) / P(6));

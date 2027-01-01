@@ -28,7 +28,7 @@ const handler = criarHandler({
       listaRateioPremio: n === "3049" ? [] : [{ descricaoFaixa: "4 acertos", faixa: 3, numeroDeGanhadores: 10, valorPremio: 103.41, lixo: 1 }] }; },
 });
 const caixaChamadas = [];
-const srv = http.createServer(handler); await new Promise((r) => srv.listen(0, r));
+const srv = http.createServer(handler); srv.keepAliveTimeout = 120000; await new Promise((r) => srv.listen(0, r)); // keepAlive longo: calculos pesados seguram o processo
 const base = `http://127.0.0.1:${srv.address().port}`;
 const gerar = async (tk, corpo) => { const r = await fetch(base + "/gerar", { method: "POST", headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json", Origin: "https://site.teste" }, body: JSON.stringify(corpo) }); return { st: r.status, j: await r.json(), cors: r.headers.get("access-control-allow-origin") }; };
 
@@ -166,6 +166,10 @@ await t("fechamento por orcamento: 3 grupos, opcoes A e B, garantia conferida po
   assert.equal((await gerar("prem", { acao: "fechOrc", lot: "lf", garantia: "5-5", qtd: 10 })).st, 400);
 });
 await t("dupla misto: divisao 50/20/30, jogos de 6 e 8, fechamento no padrao", async () => {
+  // checagens por HTTP primeiro: os calculos abaixo seguram o processo e a conexao parada expira
+  assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 100, base: 10 })).st, 400, "base so 6 ou 8");
+  assert.equal((await gerar("gratis", { acao: "duplaMisto", valor: 100 })).st, 403, "Premium");
+  assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 2 })).st, 400, "abaixo de R$ 3");
   for (const [valor, n6, n8, nF] of [[100, 23, 0, 10], [420, 70, 1, 42], [1000, 177, 2, 100]]) {
     const r = await executar("duplaMisto", { valor }, dados, perfis.prem, null);
     const P = r.partes;
@@ -179,24 +183,21 @@ await t("dupla misto: divisao 50/20/30, jogos de 6 e 8, fechamento no padrao", a
     assert.equal(r.padrao.caracteristicas.length, 9); assert.ok(r.padrao.backtest.noPadraoRecentes > 0);
   }
   // Misto 8: 30% em jogos de 10 (so arredonda para cima a partir de meio jogo); o resto meio a meio
-  // entre espalhado de 8 e fechamento no padrao de 8; o que nao fechar um jogo de 8 vira jogos de 6
-  for (const [valor, n8, n6, n10, nF] of [[1050, 3, 0, 1, 2], [1500, 5, 10, 1, 5], [3000, 14, 6, 1, 14], [4725, 21, 7, 2, 20]]) {
+  // em jogos de 8: espalhado e fechamento no padrao de 8 (o impar vai para o fechamento); sobra < R$ 84
+  for (const [valor, n8, n10, nF] of [[1050, 2, 1, 3], [1500, 5, 1, 5], [3000, 14, 1, 14], [4725, 20, 2, 21], [10000, 40, 5, 41]]) {
     const r = await executar("duplaMisto", { valor, base: 8 }, dados, perfis.prem, null);
     const P = r.partes;
-    assert.deepEqual([...P.lista.map((x) => [x.dezenas, x.jogos]), [P.fechamento.dezenas, P.fechamento.jogos]], [[8, n8], [6, n6], [10, n10], [8, nF]], `misto 8 de R$ ${valor}`);
-    assert.ok(r.custo <= valor && valor - r.custo < 3, "gasta o orcamento (sobra < R$ 3)");
+    assert.deepEqual([...P.lista.map((x) => [x.dezenas, x.jogos]), [P.fechamento.dezenas, P.fechamento.jogos]], [[8, n8], [10, n10], [8, nF]], `misto 8 de R$ ${valor}`);
+    assert.ok(r.custo <= valor && valor - r.custo < 84, "sobra menor que 1 jogo de 8");
     const tams = r.combos.map((c) => c.length).join(",");
-    assert.equal(tams, [...Array(n8).fill(8), ...Array(n6).fill(6), ...Array(n10).fill(10), ...Array(nF).fill(8)].join(","), "ordem e tamanhos");
+    assert.equal(tams, [...Array(n8).fill(8), ...Array(n10).fill(10), ...Array(nF).fill(8)].join(","), "ordem e tamanhos");
     assert.equal(new Set(r.combos.map((c) => c.join(","))).size, r.combos.length, "sem jogos repetidos");
     assert.equal(P.fechamento.noPadrao, nF, "fechamento de 8 no padrao");
     assert.ok(r.combos.slice(-nF).every((c) => c.every((x) => P.fechamento.grupo.includes(x))), "fechamento dentro do grupo de 30");
   }
-  const sem10 = await gerar("prem", { acao: "duplaMisto", valor: 1000, base: 8 });
-  assert.equal(sem10.st, 400, "sem jogo de 10 -> recusa");
-  assert.match(sem10.j.erro || JSON.stringify(sem10.j), /nao e possivel.*R\$ 1\.050,00/);
-  assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 100, base: 10 })).st, 400, "base so 6 ou 8");
-  assert.equal((await gerar("gratis", { acao: "duplaMisto", valor: 100 })).st, 403, "Premium");
-  assert.equal((await gerar("prem", { acao: "duplaMisto", valor: 2 })).st, 400, "abaixo de R$ 3");
+  // (direto, sem HTTP: o laco acima segura o processo e a conexao parada do teste expira)
+  await assert.rejects(executar("duplaMisto", { valor: 1000, base: 8 }, dados, perfis.prem, null),
+    (e) => e.status === 400 && /nao e possivel.*R\$ 1\.050,00/.test(e.message), "sem jogo de 10 -> recusa");
 });
 await t("rota /caixa: lista fechada, memoria e campos minimos", async () => {
   const get = async (p) => { const r = await fetch(base + p); return { st: r.status, j: await r.json() }; };

@@ -885,17 +885,16 @@ const numsOrc=()=>orcTipo!=="lf"&&(_modoOrc==="fech"||_modoOrc==="misto")?6:_num
 // Dupla "misto": mesma divisao que o servidor faz (em centavos). 20% em jogos de 8 (R$ 84 cada),
 // 30% no fechamento "no padrao" (jogos de 6) e o resto em espalhado de 6.
 // Mesma conta do servidor (dividirMisto + limitarMisto). Misto 8: 30% em jogos de 10 (so arredonda
-// para cima a partir de meio jogo); o resto meio a meio entre espalhado de 8 e fechamento de 8; o que
-// nao fechar um jogo de 8 vira jogos de 6. Sem jogo de 10 (n10 = 0) o misto 8 nao e possivel.
+// para cima a partir de meio jogo); o resto em jogos de 8, meio a meio entre espalhado e fechamento
+// (o impar vai para o fechamento); menos de R$ 84 fica de sobra. Sem jogo de 10 (n10 = 0) o misto 8 nao e possivel.
 function calcMisto(v,base=_baseMisto){
   const vc=Math.round(v*100),P=d=>Math.round(TAB_DUPLA[d]*100);
   let partes,d;
   if(base===8){
     const x=vc*0.3/P(10),n10=Math.min(Math.floor(x)+(x-Math.floor(x)>=0.5?1:0),Math.floor(vc/P(10)));
-    const resto=vc-n10*P(10),metade=Math.floor(resto/2),nF=Math.floor((resto-metade)/P(8));
-    let sb=resto-nF*P(8);const n8=Math.floor(sb/P(8));sb-=n8*P(8);
-    partes=[{nome:"espalhado",dezenas:8,n:n8},{nome:"espalhado (sobra)",dezenas:6,n:Math.floor(sb/P(6))},{nome:"30% em 10 dezenas",dezenas:10,n:n10}];
-    d={partes,nF,dezF:8,n10,corte:[partes[1],"F",partes[0],partes[2]]};
+    const t8=Math.floor((vc-n10*P(10))/P(8)),n8=Math.floor(t8/2),nF=t8-n8;
+    partes=[{nome:"espalhado",dezenas:8,n:n8},{nome:"30% em 10 dezenas",dezenas:10,n:n10}];
+    d={partes,nF,dezF:8,n10,corte:["F",partes[0],partes[1]]};
   }else{
     const nF=Math.floor(vc*0.3/P(6)),n8=Math.floor(vc*0.2/P(8));
     partes=[{nome:"50% espalhado",dezenas:6,n:Math.floor((vc-n8*P(8)-nF*P(6))/P(6))},{nome:"20% espalhado",dezenas:8,n:n8}];
@@ -913,8 +912,8 @@ function textoMisto(v){
   if(m.base===8&&!m.n10)return avisoMisto8(v);
   if(m.qtd<=0)return`Orcamento insuficiente. Valor minimo: ${fmtR(TAB_DUPLA[6])}.`;
   const fim=`Total: ${m.qtd} volantes, ${fmtR(m.total)} · sobra ${fmtR(m.sobra)}.`;
-  if(m.base===8){const[p8,p6,p10]=m.partes;
-    return `30%: ${p10.n} jogo(s) de 10 · espalhado: ${p8.n} jogo(s) de 8`+(p6.n?` + ${p6.n} de 6 (sobra)`:"")+` · fechamento no padrao: ${m.nF} jogo(s) de 8. `+fim;}
+  if(m.base===8){const[p8,p10]=m.partes;
+    return `30%: ${p10.n} jogo(s) de 10 · espalhado: ${p8.n} jogo(s) de 8 · fechamento no padrao: ${m.nF} jogo(s) de 8. `+fim;}
   const[p6,p8]=m.partes;
   return `50% espalhado: ${p6.n} jogo(s) de 6 · 20% espalhado: ${p8.n} jogo(s) de 8`+(p8.n?"":" (os 20% nao chegam a R$ 84, valor de 1 jogo de 8; foram para os jogos de 6)")+` · 30% fechamento no padrao: ${m.nF} jogo(s) de 6. `+fim;
 }
@@ -927,7 +926,7 @@ function montarModo(t){
   if(!GRUPO_FAV[t]){el.innerHTML="";return;}
   const ops=Object.entries(GAR_FAV[t]).map(([k,d])=>`<option value="${k}">${d}</option>`).join("");
   el.innerHTML=`<div class="ilabel">Como montar os jogos</div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${botaoModo("esp","Espalhado",true)}${botaoModo("fech","Fechamento com "+GRUPO_FAV[t]+" favoritas",false)}${t==="dupla"?botaoModo("misto","Misto 50/20/30",false)+botaoModo("misto8","Misto 8/10 dezenas",false):""}</div>
-  ${t==="dupla"?`<div id="m-orc-misto" style="display:none;font-size:11px;color:var(--cinza4);margin:-4px 0 10px"><span id="m-orc-m6">Divide o orcamento em 3 partes: <b>50%</b> em jogos espalhados de 6 dezenas, <b>20%</b> em jogos espalhados de 8 dezenas e <b>30%</b> num fechamento (terno se 3 cairem num grupo de 30 favoritas) usando so jogos <b>no padrao</b> dos ultimos 300 concursos (pares, soma, quadrantes, repetidas, finais...).</span><span id="m-orc-m8" style="display:none"><b>30%</b> em jogos de <b>10 dezenas</b> (a fracao so vira mais um jogo a partir de meio jogo: 3,4 fica 3; 3,5 vira 4). O resto, <b>meio a meio</b>: jogos espalhados de <b>8 dezenas</b> e um fechamento de <b>8 dezenas</b> (terno se 3 cairem num grupo de 30 favoritas) so com jogos <b>no padrao</b> dos ultimos 300 concursos. O que nao fechar um jogo de 8 vira jogos de 6. Precisa de pelo menos R$ 1.050,00.</span> As partes se levam em conta para nao repetir dezenas. Funcao Premium.</div>`:""}
+  ${t==="dupla"?`<div id="m-orc-misto" style="display:none;font-size:11px;color:var(--cinza4);margin:-4px 0 10px"><span id="m-orc-m6">Divide o orcamento em 3 partes: <b>50%</b> em jogos espalhados de 6 dezenas, <b>20%</b> em jogos espalhados de 8 dezenas e <b>30%</b> num fechamento (terno se 3 cairem num grupo de 30 favoritas) usando so jogos <b>no padrao</b> dos ultimos 300 concursos (pares, soma, quadrantes, repetidas, finais...).</span><span id="m-orc-m8" style="display:none"><b>30%</b> em jogos de <b>10 dezenas</b> (a fracao so vira mais um jogo a partir de meio jogo: 3,4 fica 3; 3,5 vira 4). O resto, <b>meio a meio</b>: jogos espalhados de <b>8 dezenas</b> e um fechamento de <b>8 dezenas</b> (terno se 3 cairem num grupo de 30 favoritas) so com jogos <b>no padrao</b> dos ultimos 300 concursos. Se a divisao nao fechar, o jogo a mais vai para o fechamento; o que nao chegar a R$ 84 fica de sobra. Precisa de pelo menos R$ 1.050,00.</span> As partes se levam em conta para nao repetir dezenas. Funcao Premium.</div>`:""}
   <div id="m-orc-gar" style="display:none"><div class="ilabel">Garantia desejada</div><select id="orc-gar" class="icampo" onchange="prevOrc()">${ops}</select>
   <div style="font-size:11px;color:var(--cinza4);margin:-4px 0 10px">Jogos de 6 dezenas. O orcamento e dividido em <b>3 grupos de ${GRUPO_FAV[t]} favoritas</b>, escolhidas pela frequencia e pelo atraso no historico, com pelo menos metade acima de 31 (foge das datas, para nao dividir premio). Depois voce escolhe: manter o grupo cheio ou diminuir o grupo para ter a garantia completa. Funcao Premium.</div></div>`;
   _id("m-orc-ex").style.display="block";
