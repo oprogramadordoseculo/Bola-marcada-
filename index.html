@@ -269,7 +269,7 @@ input,textarea{font-family:inherit;outline:none}
     <div id="t-hist" class="tela">
       <div class="secao" style="display:flex;align-items:center;justify-content:space-between">
         <div class="stit" style="margin:0">&#128203; Historico</div>
-        <button onclick="limparH()" style="background:var(--erro);color:#fff;padding:6px 12px;border-radius:var(--r);font-size:12px;font-weight:700">Limpar</button>
+        <button onclick="limparH()" style="background:var(--erro);color:#fff;padding:6px 12px;border-radius:var(--r);font-size:12px;font-weight:700">Limpar tudo</button>
       </div>
       <div class="secao">
         <div class="stit">&#10004; Conferir pontuacao</div>
@@ -464,6 +464,10 @@ const TAB_DUPLA={6:3.00,8:84.00,10:630.00},MAX_JOGOS_ORC=500;
 // Mega-Sena: 6 = R$ 6,00 · 7 = R$ 42,00 (7 apostas simples) · 8 = R$ 168,00 (28 apostas simples).
 const TAB_MEGA={6:6.00,7:42.00,8:168.00};
 const TAB_ORC={mega:TAB_MEGA,dupla:TAB_DUPLA};
+// Lotofacil: 15 = R$ 3,50 · 16 = R$ 56,00 (16 apostas) · 17 = R$ 476,00 (136 apostas).
+const TAB_LF={15:3.50,16:56.00,17:476.00},MIN_LF14=595,GRUPO_LF14=20;
+// Historico: cada geracao fica salva por 30 dias (depois some sozinha).
+const DIAS_HIST=30;
 const DIAS_PREM=30;
 // Servidor que gera os jogos (Render). Troque se o endereco do Render for diferente.
 // Principal: Google Cloud Run (Sao Paulo). Reserva: Render (usado so se o principal nao responder).
@@ -598,7 +602,7 @@ async function pedirJogos(acao,params={}){
     // Dupla Sena por orcamento: se o servidor ainda for a versao antiga, ele devolve jogos de 6 dezenas.
     // Nesse caso nao mostra nada (o valor e a quantidade de dezenas nao bateriam).
     if((acao==="duplaOrc"||acao==="megaOrc")&&params.nums&&r.combos.some(c=>c.length!==params.nums))throw new Error("O servidor ainda esta sendo atualizado para jogos de "+params.nums+" dezenas. Tente de novo em alguns minutos.");
-    ultRes={tipo:r.tipo,combos:r.combos,lot:r.lot,concurso:r.concurso};
+    registrarRes(r);
     const tit=r.titulo+" · concurso "+r.concurso;
     if(r.lot==="lf")showResLF(r.combos,tit);else if(r.lot==="mega")showResMega(r.combos,tit);else showResDupla(r.combos,tit);
     return r;
@@ -692,13 +696,34 @@ async function salvarFS(tipo,combos,lot="",concurso=null){
   const col=collection(db,"combinacoes",u.uid,"jogos");
   for(let i=0;i<combos.length;i+=450){
   const bch=writeBatch(db);
-  combos.slice(i,i+450).forEach(c=>{bch.set(doc(col),{data:agora,tipo,lot,concurso,numeros:c.join(" "),pontos:null,criadoEm:serverTimestamp()});});
+  combos.slice(i,i+450).forEach(c=>{bch.set(doc(col),{data:agora,tipo,lot,concurso,numeros:c.join(" "),pontos:null,criadoEm:serverTimestamp(),expiraEm:Timestamp.fromDate(new Date(Date.now()+DIAS_HIST*864e5))});});
   await bch.commit();
   }
 }
-async function lerFS(lim=200){
+// So os ultimos 30 dias. O Firestore apaga os vencidos sozinho (TTL em expiraEm); os antigos,
+// salvos antes da validade, sao apagados aqui.
+const corteHist=()=>Timestamp.fromDate(new Date(Date.now()-DIAS_HIST*864e5));
+async function lerFS(lim=5000){
   if(!u)return[];
-  try{const q=query(collection(db,"combinacoes",u.uid,"jogos"),orderBy("criadoEm","desc"),limit(lim));const sn=await getDocs(q);return sn.docs.map(d=>({id:d.id,...d.data()}));}catch(e){return[];}
+  try{const q=query(collection(db,"combinacoes",u.uid,"jogos"),where("criadoEm",">=",corteHist()),orderBy("criadoEm","desc"),limit(lim));const sn=await getDocs(q);return sn.docs.map(d=>({id:d.id,...d.data()}));}catch(e){console.warn("lerFS",e);return[];}
+}
+async function apagarVencidos(){
+  if(!u)return;
+  try{for(;;){const sn=await getDocs(query(collection(db,"combinacoes",u.uid,"jogos"),where("criadoEm","<",corteHist()),limit(450)));
+    if(sn.empty)break;const b=writeBatch(db);sn.docs.forEach(d=>b.delete(d.ref));await b.commit();}}catch(e){console.warn("apagar vencidos",e);}
+}
+async function excluirFS(ids){
+  for(let i=0;i<ids.length;i+=450){const b=writeBatch(db);ids.slice(i,i+450).forEach(id=>b.delete(doc(db,"combinacoes",u.uid,"jogos",id)));await b.commit();}
+}
+// Toda geracao vai sozinha para o Historico.
+function registrarRes(r){
+  const res={tipo:r.tipo,combos:r.combos,lot:r.lot,concurso:r.concurso,salvo:false,salvando:null};
+  ultRes=res;
+  if(!u||!res.combos.length)return;
+  res.salvando=salvarFS(res.tipo,res.combos,res.lot,res.concurso||null)
+    .then(()=>{res.salvo=true;toast(`✓ ${res.combos.length} jogo(s) guardados no Historico por ${DIAS_HIST} dias.`);})
+    .catch(e=>{console.warn("salvar",e);toast("Nao foi possivel guardar no Historico: "+e.message);})
+    .finally(()=>{res.salvando=null;});
 }
 async function atuPts(id,pts){
   if(!u)return;
@@ -909,6 +934,21 @@ function calcMisto(v,base=_baseMisto){
   const total=partes.reduce((t,x)=>t+x.n*TAB_DUPLA[x.dezenas],0)+d.nF*TAB_DUPLA[d.dezF];
   return{partes,nF:d.nF,dezF:d.dezF,n10:d.n10,qtd:soma(),total,sobra:v-total,base};
 }
+// Lotofacil 17/16/15: mesma conta do servidor (dividirLF14 em server/lf14.js).
+function calcLF14(v){
+  const vc=Math.round(v*100),P=d=>Math.round(TAB_LF[d]*100);
+  const x=vc*0.4/P(17),n17=Math.min(Math.floor(x)+(x-Math.floor(x)>=0.5?1:0),Math.floor(vc/P(17)));
+  const resto=vc-n17*P(17),n16=Math.floor(resto/2/P(16));
+  let n15=Math.floor((resto-n16*P(16))/P(15));const limitado=n17+n16+n15>MAX_JOGOS_ORC;
+  if(limitado)n15=Math.max(0,MAX_JOGOS_ORC-n17-n16);
+  const gasto=n17*P(17)+n16*P(16)+n15*P(15);
+  return{n17,n16,n15,qtd:n17+n16+n15,total:gasto/100,sobra:(vc-gasto)/100,limitado};
+}
+function avisoLF14(v){return `Com ${fmtR(v)} nao e possivel: os 40% do valor nao chegam a meio jogo de 17 dezenas (${fmtR(TAB_LF[17])}). Valor minimo: ${fmtR(MIN_LF14)}.`;}
+function textoLF14(v){
+  const m=calcLF14(v);if(!m.n17)return avisoLF14(v);
+  return `40%: ${m.n17} jogo(s) de 17 · ${m.n16} jogo(s) de 16 · ${m.n15} jogo(s) de 15. Total: ${m.qtd} volantes, ${fmtR(m.total)} · sobra ${fmtR(m.sobra)}.`+(m.limitado?` (maximo de ${MAX_JOGOS_ORC} jogos por vez: o resto ficou de sobra)`:"");
+}
 const MIN_MISTO8=1050;
 function avisoMisto8(v){return `Com ${fmtR(v)} nao e possivel fazer o Misto 8 dezenas: os 30% do valor nao chegam a meio jogo de 10 dezenas (${fmtR(TAB_DUPLA[10])}). Valor minimo: ${fmtR(MIN_MISTO8)}.`;}
 function textoMisto(v){
@@ -927,6 +967,11 @@ function montarModo(t){
   _modoOrc="esp";_baseMisto=6;
   const el=_id("m-orc-modo");
   _id("m-orc-ex").style.display="block";
+  if(t==="lf"){
+    el.innerHTML=`<div class="ilabel">Como montar os jogos</div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${botaoModo("esp","Espalhado (15 ou 16)",true)}${botaoModo("lf14","17/16/15 — fechamento 14 pts",false)}</div>
+    <div id="m-orc-lf14" style="display:none;font-size:11px;color:var(--cinza4);margin:-4px 0 10px"><b>40%</b> em jogos de <b>17 dezenas</b> (a fracao so vira mais um jogo a partir de meio jogo: 0,4 fica 0; 0,84 vira 1) e o resto <b>meio a meio</b> entre jogos de <b>16</b> e de <b>15</b> dezenas (o que sobrar dos 16 vai para os 15). Todos os jogos saem de um grupo de <b>${GRUPO_LF14} favoritas</b> (frequencia + atraso) e sao montados como fechamento: cobrir o maximo de casos de <b>14 pontos se as 15 sorteadas cairem no grupo</b>. Precisa de pelo menos ${fmtR(MIN_LF14)}. Funcao Premium.</div>`;
+    return;
+  }
   if(!GRUPO_FAV[t]){el.innerHTML="";return;}
   const ops=Object.entries(GAR_FAV[t]).map(([k,d])=>`<option value="${k}">${d}</option>`).join("");
   el.innerHTML=`<div class="ilabel">Como montar os jogos</div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">${botaoModo("esp","Espalhado",true)}${botaoModo("fech","Fechamento com "+GRUPO_FAV[t]+" favoritas",false)}${t==="dupla"?botaoModo("misto","Misto 50/20/30",false)+botaoModo("misto8","Misto 8/10 dezenas",false):""}</div>
@@ -939,17 +984,31 @@ window.selModo=(m,btn)=>{
   _baseMisto=m==="misto8"?8:6;if(m==="misto8")m="misto";
   _modoOrc=m;
   btn.parentNode.querySelectorAll("button").forEach(b=>{b.style.background=b===btn?"var(--verde2)":"var(--cinza2)";b.style.color=b===btn?"#fff":"var(--cinza4)";});
-  _id("m-orc-gar").style.display=m==="fech"?"block":"none";
+  const gar=_id("m-orc-gar");if(gar)gar.style.display=m==="fech"?"block":"none";
+  const l14=_id("m-orc-lf14");if(l14)l14.style.display=m==="lf14"?"block":"none";
   _id("m-orc-ex").style.display=m==="esp"?"block":"none";
   const mm=_id("m-orc-misto");if(mm){mm.style.display=m==="misto"?"block":"none";_id("m-orc-m6").style.display=_baseMisto===8?"none":"inline";_id("m-orc-m8").style.display=_baseMisto===8?"inline":"none";}
   prevOrc();
 };
+async function pedirLF14(v){
+  toast("Montando o fechamento de 14 pontos...");
+  const r=await pedirJogos("lfMisto",{valor:v});
+  if(!r||!r.partes)return;
+  const P=r.partes,fx=(a,b)=>a===b?`Jogo ${a}`:`Jogos ${a} a ${b}`;let ini=0;
+  const linhas=P.lista.filter(x=>x.jogos).map(x=>{const a=ini+1;ini+=x.jogos;return `<b>${fx(a,ini)}</b>: ${x.jogos} jogo(s) de ${x.dezenas} dezenas (${fmtR(x.custo)})`;}).join("<br>");
+  const gr=P.grupo.map(n=>String(n).padStart(2,"0")).join(" ");
+  _id("lf-rc").insertAdjacentHTML("afterbegin",`<div class="aviso ao" style="margin-bottom:8px;font-size:11px;line-height:1.55">${linhas}<br>
+    Total gasto: <b>${fmtR(r.custo)}</b> · Orcamento: ${fmtR(v)} · Sobra: ${fmtR(r.sobra)}${r.limitado?` (maximo de ${MAX_JOGOS_ORC} jogos por vez)`:""}<br>
+    <b>Grupo de ${P.tamanhoGrupo} favoritas:</b> ${gr}<br>
+    <b>14 pontos garantidos em ${pct(P.cobertura)}</b> dos casos em que as 15 sorteadas cairem nesse grupo (${(P.casos-P.descobertos).toLocaleString("pt-BR")} de ${P.casos.toLocaleString("pt-BR")} casos).<br>
+    <span style="color:var(--cinza4)">Todas as dezenas tem a mesma chance: o fechamento nao muda a sorte, so organiza os jogos para esse cenario.</span></div>`);
+}
 async function pedirMisto(v){
   if(_gerando){toast("Aguarde, gerando...");return;}
   _gerando=true;toast("Analisando o padrao e gerando as 3 partes...");
   try{
     const r=await gerarServ("duplaMisto",{valor:v,base:_baseMisto});
-    ultRes={tipo:r.tipo,combos:r.combos,lot:"dupla",concurso:r.concurso};
+    registrarRes({...r,lot:"dupla"});
     showResDupla(r.combos,r.titulo+" · concurso "+r.concurso);
     const P=r.partes,pd=r.padrao,ch=r.chances;
     const faixa=(a,b)=>b<a?"(nenhum)":a===b?`Jogo ${a}`:`Jogos ${a} a ${b}`;
@@ -1012,7 +1071,7 @@ window.usarFech=letra=>{
   const r=_fechR,op=letra==="A"?r.opcaoA:r.opcaoB;if(!op)return;
   fechaM("m-fesc");
   const tams=[...new Set(op.grupos.map(g=>g.tamanho))].join("/");
-  ultRes={tipo:`Fechamento ${r.descricao} (grupos de ${tams})`,combos:op.jogos,lot:r.lot,concurso:r.concurso};
+  registrarRes({tipo:`Fechamento ${r.descricao} (grupos de ${tams})`,combos:op.jogos,lot:r.lot,concurso:r.concurso});
   const tit=`Fechamento — ${r.descricao} — ${op.jogos.length} jogos (${fmtR(op.custo)}) · concurso ${r.concurso}`;
   if(r.lot==="mega")showResMega(op.jogos,tit);else showResDupla(op.jogos,tit);
   const info=op.grupos.map((g,i)=>`<b>Grupo ${i+1}</b> (${g.tamanho} dezenas, ${g.jogos.length} jogos${g.completo?", garantia completa":", cobertura "+pct(g.cobertura)}): ${g.dezenas.map(n=>String(n).padStart(2,"0")).join(" ")}`).join("<br>");
@@ -1042,6 +1101,7 @@ function prevOrc(){
   const p=_id("orc-prev");
   const tab=TAB_ORC[orcTipo];
   if(tab)_id("m-orc-av").style.display="none";
+  if(orcTipo==="lf"&&_modoOrc==="lf14"){_id("m-orc-av").style.display="none";p.textContent=isNaN(v)||v<=0?`Informe o valor para ver a divisao 40/30/30 (minimo ${fmtR(MIN_LF14)}).`:textoLF14(v);return;}
   if(orcTipo==="dupla"&&_modoOrc==="misto"){p.textContent=isNaN(v)||v<=0?"Informe o valor para ver a divisao 50/20/30"+(_baseMisto===8?" (jogos de 10 e 8; minimo R$ 1.050,00)":"")+".":textoMisto(v);return;}
   if(isNaN(v)||v<=0){p.textContent=tab?`Cada jogo de ${_nums} dezenas custa ${fmtR(tab[_nums])}.`:"";return;}
   let preco,qtd;
@@ -1069,7 +1129,16 @@ window.confOrc=async()=>{
   if(orcTipo==="dupla"&&_modoOrc==="misto"&&_baseMisto===8&&!calcMisto(v,8).n10){
     const msg=avisoMisto8(v),av=_id("m-orc-av");av.style.display="block";av.textContent=msg;alert(msg);return;
   }
+  if(orcTipo==="lf"&&_modoOrc==="lf14"&&!calcLF14(v).n17){
+    const msg=avisoLF14(v),av=_id("m-orc-av");av.style.display="block";av.textContent=msg;alert(msg);return;
+  }
   fechaM("m-orc");
+  if(orcTipo==="lf"&&_modoOrc==="lf14"){
+    if(!anLF){toast("Baixe o historico primeiro.");return;}
+    if(!isPrem()){toast("Orcamento disponivel apenas no Premium.");irT("t-conta");return;}
+    await pedirLF14(v);
+    return;
+  }
   if(orcTipo==="dupla"&&_modoOrc==="misto"){
     if(!anDupla){toast("Baixe o historico da Dupla Sena.");return;}
     if(!isPrem()){toast("O modo misto e funcao Premium.");irT("t-conta");return;}
@@ -1134,10 +1203,12 @@ function showResDupla(combos,tit){
 }
 
 // ── SALVAR ──
+// Os jogos ja vao sozinhos para o Historico; o botao so tenta de novo se a gravacao falhou.
 window.salvar=async(lot)=>{
-  if(!isPrem()&&lot==="lf"){toast("Salvar disponivel apenas no Premium.");irT("t-conta");return;}
   if(!ultRes.combos.length){toast("Nada para salvar.");return;}
-  try{await salvarFS(ultRes.tipo,ultRes.combos,ultRes.lot,ultRes.concurso||null);toast(`✓ ${ultRes.combos.length} combinacoes salvas!`);}
+  if(ultRes.salvo){toast(`✓ Ja esta no Historico (fica ${DIAS_HIST} dias).`);return;}
+  if(ultRes.salvando){toast("Guardando no Historico...");return;}
+  try{await salvarFS(ultRes.tipo,ultRes.combos,ultRes.lot,ultRes.concurso||null);ultRes.salvo=true;toast(`✓ ${ultRes.combos.length} combinacoes salvas!`);}
   catch(e){toast("Erro ao salvar: "+e.message);}
 };
 window.fecharRes=id=>{_id(id+"-res").style.display="none";};
@@ -1180,11 +1251,12 @@ window.impCalibracao=async()=>{
 window.loadH=async()=>{
   const lista=_id("h-lista");
   lista.innerHTML=`<div class="spinner"><div class="spin"></div>Carregando...</div>`;
+  apagarVencidos();
   const rows=await lerFS();
-  if(!rows.length){lista.innerHTML=`<div class="aviso ai">Nenhuma combinacao salva ainda.</div>`;return;}
+  if(!rows.length){lista.innerHTML=`<div class="aviso ai">Nenhuma combinacao nos ultimos ${DIAS_HIST} dias. Tudo o que voce gerar fica guardado aqui por ${DIAS_HIST} dias.</div>`;return;}
   const grp={},ord=[];
   for(const r of rows){const k=r.data+"||"+r.tipo;if(!grp[k]){grp[k]=[];ord.push(k);}grp[k].push(r);}
-  lista.innerHTML=`<div style="font-size:12px;color:var(--cinza4);margin-bottom:10px">${rows.length} combinacoes em ${ord.length} geracao(oes)</div>`;
+  lista.innerHTML=`<div style="font-size:12px;color:var(--cinza4);margin-bottom:10px">${rows.length} combinacoes em ${ord.length} geracao(oes) · cada geracao fica ${DIAS_HIST} dias</div>`;
   for(const k of ord){
     const g=grp[k];const[dt,tp]=k.split("||");
     const pts=g.filter(r=>r.pontos!=null);const mel=pts.length?Math.max(...pts.map(r=>r.pontos)):null;
@@ -1192,9 +1264,13 @@ window.loadH=async()=>{
     const nomeLot={lf:"Lotofacil",mega:"Mega-Sena",dupla:"Dupla Sena"}[g[0].lot]||"";
     const conc=g[0].concurso?` · concurso ${g[0].concurso}`:"";
     const estado=mel!==null?" · Melhor: "+mel+" pts":(g[0].concurso?" · aguardando sorteio":"");
-    card.innerHTML=`<div style="display:flex;gap:8px;align-items:center"><div style="flex:1;min-width:0"><div class="hdata">${dt}</div><div class="htipo">${tp}</div><div class="hinfo">${nomeLot}${conc} · ${g.length} jogo(s)${estado}</div></div><button class="btn btn-verde btn-sm hconf" style="width:auto;margin:0;padding:8px 10px;flex-shrink:0">&#127919; Conferir</button></div>`;
+    const cri=g[g.length-1].criadoEm,dias=cri&&cri.toDate?Math.max(0,Math.ceil(DIAS_HIST-(Date.now()-cri.toDate().getTime())/864e5)):DIAS_HIST;
+    card.innerHTML=`<div style="display:flex;gap:8px;align-items:center"><div style="flex:1;min-width:0"><div class="hdata">${dt}</div><div class="htipo">${tp}</div><div class="hinfo">${nomeLot}${conc} · ${g.length} jogo(s)${estado}</div><div class="hinfo" style="opacity:.7">Some em ${dias} dia(s)</div></div><div style="display:flex;flex-direction:column;gap:6px;flex-shrink:0"><button class="btn btn-verde btn-sm hconf" style="width:auto;margin:0;padding:8px 10px">&#127919; Conferir</button><button class="btn btn-sm hexc" style="width:auto;margin:0;padding:6px 10px;background:var(--erro);color:#fff">&#128465; Excluir</button></div></div>`;
     card.onclick=()=>abrirGrp(dt,tp,g);
     card.querySelector(".hconf").onclick=e=>{e.stopPropagation();abrirGrp(dt,tp,g);conferirGrp();};
+    card.querySelector(".hexc").onclick=async e=>{e.stopPropagation();
+      if(!confirm(`Excluir esta geracao (${g.length} jogo(s) de ${dt})? Nao da para desfazer.`))return;
+      try{await excluirFS(g.map(r=>r.id));card.remove();toast("✓ Geracao excluida.");}catch(err){toast("Erro ao excluir: "+err.message);}};
     lista.appendChild(card);
   }
 };
@@ -1222,9 +1298,11 @@ const CONF_LOT={
   dupla:{nome:"Dupla Sena",sorteio:6,premios:[3,4,5,6],nomes:{3:"terno",4:"quadra",5:"quina",6:"sena"}},
 };
 const _resCache={},_premCache={};
+// Recarrega a cada 5 minutos para pegar o sorteio mais recente.
 async function resultados(lot){
-  if(!_resCache[lot])_resCache[lot]=await fetchJ(DADOS[lot]);
-  return _resCache[lot];
+  const c=_resCache[lot];
+  if(!c||Date.now()-c.em>300000){_resCache[lot]={em:Date.now(),d:await fetchJ(DADOS[lot])};delete _premCache[lot];}
+  return _resCache[lot].d;
 }
 const numsDe=r=>r.numeros.trim().split(/\s+/).map(Number);
 function identificarLot(g){
@@ -1251,9 +1329,11 @@ window.conferirGrp=async()=>{
   try{
     const lot=identificarLot(g),L=CONF_LOT[lot],res=await resultados(lot);
     const ultimo=Math.max(...Object.keys(res).map(Number));
-    let conc=g[0].concurso?Number(g[0].concurso):null,oficial=true,aviso="";
-    if(conc&&!res[String(conc)]){el.innerHTML=`<div class="aviso ai" style="margin-top:8px">${L.nome}: estes jogos sao para o concurso <b>${conc}</b>, que ainda nao foi sorteado (ultimo resultado disponivel: ${ultimo}).</div>`;return;}
-    if(!conc){conc=ultimo;oficial=false;aviso=`<br><span style="color:var(--cinza4)">Estes jogos foram salvos sem o numero do concurso; conferidos com o ultimo resultado (${ultimo}).</span>`;}
+    // Sempre confere com o ultimo sorteio. Os pontos so ficam gravados no jogo se o ultimo
+    // sorteio for o concurso para o qual ele foi gerado.
+    const alvo=g[0].concurso?Number(g[0].concurso):null,conc=ultimo,oficial=alvo===ultimo;
+    const aviso=oficial?"":alvo?`<br><span style="color:var(--cinza4)">Estes jogos foram gerados para o concurso ${alvo}${alvo>ultimo?", que ainda nao foi sorteado":""}; conferidos com o ultimo sorteio (${ultimo}).</span>`
+      :`<br><span style="color:var(--cinza4)">Estes jogos foram salvos sem o numero do concurso; conferidos com o ultimo sorteio (${ultimo}).</span>`;
     const dez=res[String(conc)].map(Number);
     const sorteios=lot==="dupla"?[dez.slice(0,6),dez.slice(6,12)]:[dez];
     const base=lot==="lf"?15:6,fmt=a=>a.map(n=>String(n).padStart(2,"0")).join(" ");
@@ -1291,7 +1371,7 @@ window.conferirGrp=async()=>{
       :`<div style="margin-top:6px">Nenhum jogo premiado.</div>`;
     const blocoCusto=`<div style="color:var(--cinza4)">Custo das apostas: ${fmtR(custo)} · saldo: <b style="color:${saldo>=0?"#5fd47a":"#ff8a80"}">${saldo>=0?"+":"-"}${fmtR(Math.abs(saldo))}</b></div>`;
     const lista=_id("mg-lista");if(lista)lista.style.display="none"; // a conferencia mostra os mesmos jogos, com os acertos
-    el.innerHTML=`<div class="aviso ao" style="margin-top:0;font-size:12px;line-height:1.6"><b>${L.nome} — concurso ${conc}</b>${oficial?"":" (ultimo resultado)"}<br>${sorteios.map((s,j)=>rotulo(j)+": "+fmt(s)).join("<br>")}${aviso}`+
+    el.innerHTML=`<div class="aviso ao" style="margin-top:0;font-size:12px;line-height:1.6"><b>${L.nome} — concurso ${conc} (ultimo sorteio)</b><br>${sorteios.map((s,j)=>rotulo(j)+": "+fmt(s)).join("<br>")}${aviso}`+
       `<div style="margin-top:6px">Melhor jogo: <b>${melhor} acerto(s)</b></div>`+
       `<div style="margin-top:6px"><u>Todos os acertos</u><br>${blocoDist}</div>`+
       `<div style="margin-top:6px"><u>Premios</u><br>${blocoPrem}</div>`+blocoTotal+blocoCusto+

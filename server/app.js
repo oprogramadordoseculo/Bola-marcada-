@@ -6,6 +6,7 @@ import { gerarEmDuasMetades } from "./espalhado.js";
 import { fechamentoOrcamento, CONFIG as CFG_FECH, notasDezenas, montarGrupo, fechamentoGrupo, simularChances } from "./fechorc.js";
 import { gerarEspalhado } from "./espalhado.js";
 import { analisarPadrao } from "./padrao.js";
+import { dividirLF14, fechamento14, PRECO_LF, GRUPO_LF14 } from "./lf14.js";
 
 // Fechamentos pre-calculados (posicoes 0..n-1), gerados e conferidos por gerar_fechamentos.js.
 const FECHAMENTOS = JSON.parse(fs.readFileSync(new URL("./fechamentos.json", import.meta.url), "utf8"));
@@ -163,6 +164,28 @@ export async function executar(acao, p, dados, perfil, consumir) {
       combos = gerarEmDuasMetades(cfgLF(an, nums), q);
       tipo = `Orcamento ${q} jogos`; titulo = `Por Orcamento — ${q} jogo(s) de ${nums} dezenas`;
       break;
+    }
+    case "lfMisto": {
+      // Lotofacil 17/16/15 por orcamento (40% em jogos de 17, o resto meio a meio entre 16 e 15),
+      // todos dentro de um grupo de 20 favoritas, escolhidos para cobrir "14 pontos se as 15
+      // cairem no grupo". Premium.
+      precisaPrem();
+      const vc = Math.round(Number(p.valor) * 100);
+      if (!Number.isFinite(vc) || vc < 350 || vc > 100000000) throw erro(400, "Valor invalido.");
+      const d = dividirLF14(vc, MAX_JOGOS);
+      if (!d.n17) throw erro(400, `Com ${fmtReais(vc / 100)} nao e possivel: os 40% nao chegam a meio jogo de 17 dezenas (R$ 476,00). Valor minimo: R$ 595,00.`);
+      const f = fechamento14(an.dl, an.ultimoSet, [{ dezenas: 17, n: d.n17 }, { dezenas: 16, n: d.n16 }, { dezenas: 15, n: d.n15 }]);
+      const lista = f.partes.map((x) => ({ dezenas: x.dezenas, jogos: x.jogos.length, custo: x.jogos.length * PRECO_LF[x.dezenas] }));
+      const custo = lista.reduce((t, x) => t + x.custo, 0);
+      const combos = f.partes.flatMap((x) => x.jogos);
+      const desc = lista.filter((x) => x.jogos).map((x) => `${x.jogos} de ${x.dezenas}`).join(" + ");
+      return {
+        combos, lot, concurso, restantes,
+        tipo: "LF 14 pts " + lista.filter((x) => x.jogos).map((x) => `${x.jogos}x${x.dezenas}`).join(" + "),
+        titulo: `Orcamento 17/16/15 (fechamento 14 pts) — ${desc} — total R$ ${custo.toFixed(2).replace(".", ",")}`,
+        partes: { lista, grupo: f.grupo, tamanhoGrupo: GRUPO_LF14, cobertura: f.cobertura, casos: f.casos, descobertos: f.descobertos },
+        custo, sobra: Math.round(vc - custo * 100) / 100, limitado: d.limitado,
+      };
     }
     case "megaOrc": {
       const q = inteiro(p.qtd, 1, MAX_JOGOS);

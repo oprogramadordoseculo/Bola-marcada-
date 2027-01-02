@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { criarHandler, prepararDados, executar, LIM_GRATIS, FECH_OK, PRECO_DUPLA, PRECO_MEGA } from "./app.js";
 import { comb } from "./gerador.js";
 import { conferir, acertos } from "./conferir.js";
+import { dividirLF14, fechamento14 } from "./lf14.js";
 
 const DATA = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "data");
 const ler = (n) => JSON.parse(fs.readFileSync(path.join(DATA, n + ".json"), "utf8"));
@@ -219,7 +220,6 @@ await t("cabecalhos de seguranca (CSP) nas respostas", async () => {
 });
 await t("acao desconhecida -> 400", async () => { assert.equal((await gerar("prem", { acao: "hack" })).st, 400); });
 await t("todas as opcoes de fechamento rodam", async () => { for (const op of FECH_OK) { const r = await executar("lfFech", { op }, dados, perfis.prem, null); assert.ok(r.combos.length >= 1, op); } });
-srv.close();
 
 // ---------- conferencia com Firestore falso ----------
 await t("acertos (lotofacil e dupla)", async () => {
@@ -247,4 +247,30 @@ await t("conferir grava pontos so dos concursos ja sorteados", async () => {
   assert.equal(typeof store.get("combinacoes/u1/jogos/d").pontos1, "number");
   const uc = store.get("usuarios/u1").ultimaConferencia; assert.ok(uc.concurso >= dados.dupla.ultimo); assert.ok(uc.qtd >= 1);
 });
+await t("Lotofacil 17/16/15: divisao 40/30/30 e fechamento 14 pts no grupo de 20", async () => {
+  assert.deepEqual(dividirLF14(150000), { n17: 1, n16: 9, n15: 148, gasto: 1498, sobra: 2, limitado: false });
+  assert.equal(dividirLF14(59500).n17, 1, "0,5 jogo arredonda para cima");
+  assert.equal(dividirLF14(59400).n17, 0, "abaixo de meio jogo fica 0");
+  assert.equal(dividirLF14(300000).n17, 3, "2,52 vira 3");
+  const lim = dividirLF14(1000000); assert.ok(lim.limitado); assert.equal(lim.n17 + lim.n16 + lim.n15, 500);
+  assert.equal((await gerar("gratis", { acao: "lfMisto", valor: 1500 })).st, 403, "Premium");
+  const baixo = await gerar("prem", { acao: "lfMisto", valor: 594 }); assert.equal(baixo.st, 400); assert.match(baixo.j.erro, /595/);
+  const r = (await gerar("prem", { acao: "lfMisto", valor: 1500 })).j;
+  assert.deepEqual(r.partes.lista.map((x) => [x.dezenas, x.jogos]), [[17, 1], [16, 9], [15, 148]]);
+  assert.equal(r.custo, 1498); assert.equal(r.combos.length, 158);
+  assert.equal(r.partes.grupo.length, 20);
+  assert.ok(r.combos.every((c) => new Set(c).size === c.length && c.every((n) => r.partes.grupo.includes(n))), "tudo dentro do grupo");
+  assert.equal(new Set(r.combos.map(String)).size, r.combos.length, "sem jogos repetidos");
+  // confere a cobertura por forca bruta: sorteios de 15 dentro do grupo com 14+ pontos
+  const G = r.partes.grupo; let cob = 0, tot = 0;
+  const rec = (ini, fora) => { if (fora.length === 5) { tot++; const s = new Set(G.filter((n) => !fora.includes(n)));
+      if (r.combos.some((c) => c.filter((n) => s.has(n)).length >= 14)) cob++; return; }
+    for (let i = ini; i < 20; i++) rec(i + 1, [...fora, G[i]]); };
+  rec(0, []);
+  assert.equal(tot, 15504); assert.ok(Math.abs(cob / tot - r.partes.cobertura) < 1e-9, "cobertura informada = conferida");
+  assert.ok(r.partes.cobertura > 0.8, "R$ 1.500 cobre mais de 80%");
+  const f = fechamento14(dados.lf.an.dl, dados.lf.an.ultimoSet, [{ dezenas: 17, n: 3 }, { dezenas: 16, n: 14 }, { dezenas: 15, n: 225 }]);
+  assert.ok(f.cobertura > 0.98, "R$ 3.000 cobre quase tudo");
+});
+srv.close();
 console.log(`\n${ok} testes passaram`);
